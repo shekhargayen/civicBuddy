@@ -110,7 +110,7 @@ class _PhotoTagSheetState extends State<_PhotoTagSheet> {
         messenger.showSnackBar(
           const SnackBar(
             content: Text(
-              'Could not find the area name. Check your internet connection.',
+              'Could not find the area name. Try again in a moment.',
             ),
           ),
         );

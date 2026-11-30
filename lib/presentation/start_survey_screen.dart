@@ -327,8 +327,8 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Could not find the area name. Check your internet connection '
-            'and try again.',
+            'Could not find the area name. Make sure mobile data or Wi-Fi '
+            'is on, then try again in a moment.',
           ),
         ),
       );
