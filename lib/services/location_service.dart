@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
 
 /// Area name used when it cannot be looked up (e.g. no internet).
 const String unknownArea = 'Unknown Area';
@@ -127,39 +129,89 @@ class LocationService {
   }
 
   /// Converts latitude and longitude into a readable area name.
+  /// Area name (sub-locality, locality, ...) for a position: the phone's
+  /// geocoder first, then OpenStreetMap's Nominatim, which also works on
+  /// phones whose built-in geocoder is missing or returns nothing.
+  /// [unknownArea] when both fail (e.g. offline).
   Future<String> getAreaName({
     required double latitude,
     required double longitude,
   }) async {
-    try {
-      final placemarks = await placemarkFromCoordinates(latitude, longitude);
+    final fromPhone = await _areaFromPhoneGeocoder(latitude, longitude);
+    if (fromPhone != null) return fromPhone;
 
-      if (placemarks.isEmpty) {
-        return unknownArea;
-      }
+    final fromOsm = await _areaFromNominatim(latitude, longitude);
+    return fromOsm ?? unknownArea;
+  }
+
+  Future<String?> _areaFromPhoneGeocoder(
+    double latitude,
+    double longitude,
+  ) async {
+    try {
+      final placemarks = await placemarkFromCoordinates(
+        latitude,
+        longitude,
+      ).timeout(const Duration(seconds: 10));
+      if (placemarks.isEmpty) return null;
 
       final place = placemarks.first;
-
-      // Prefer the most specific locality/sub-locality available.
-      final area =
-          [place.subLocality, place.locality, place.subAdministrativeArea]
-              .where((value) => value != null && value.trim().isNotEmpty)
-              .map((value) => value!.trim())
-              .firstOrNull;
-
-      if (area != null) {
-        return area;
-      }
-
-      // Fallback to administrative area.
-      if (place.administrativeArea != null &&
-          place.administrativeArea!.trim().isNotEmpty) {
-        return place.administrativeArea!.trim();
-      }
-
-      return unknownArea;
+      // Most specific first.
+      return [
+            place.subLocality,
+            place.locality,
+            place.subAdministrativeArea,
+            place.administrativeArea,
+          ]
+          .where((value) => value != null && value.trim().isNotEmpty)
+          .map((value) => value!.trim())
+          .firstOrNull;
     } catch (_) {
-      return unknownArea;
+      return null;
+    }
+  }
+
+  // Nominatim usage policy: identify the app; at most one request a second
+  // (one per point / button tap here).
+  static const _nominatimHeaders = {
+    'User-Agent': 'CivicBuddy/1.8 (https://github.com/shekhargayen/civicBuddy)',
+    'Accept-Language': 'en',
+  };
+
+  Future<String?> _areaFromNominatim(double latitude, double longitude) async {
+    try {
+      final uri = Uri.https('nominatim.openstreetmap.org', '/reverse', {
+        'format': 'jsonv2',
+        'lat': '$latitude',
+        'lon': '$longitude',
+        'zoom': '16',
+        'addressdetails': '1',
+      });
+      final response = await http
+          .get(uri, headers: _nominatimHeaders)
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode != 200) return null;
+
+      final address = (jsonDecode(response.body) as Map)['address'];
+      if (address is! Map) return null;
+      // Most specific first, similar to the phone geocoder.
+      for (final key in const [
+        'neighbourhood',
+        'suburb',
+        'quarter',
+        'city_district',
+        'village',
+        'town',
+        'city',
+        'county',
+        'state_district',
+      ]) {
+        final value = address[key]?.toString().trim() ?? '';
+        if (value.isNotEmpty) return value;
+      }
+      return null;
+    } catch (_) {
+      return null;
     }
   }
 }

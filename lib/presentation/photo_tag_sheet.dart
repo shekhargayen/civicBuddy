@@ -1,8 +1,11 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 
+import '../services/location_service.dart';
 import '../services/photo_tags.dart';
+import 'location_prompt.dart';
 
 /// Bottom sheet to tag one photo: garbage types (several), cleanliness (one)
 /// and a landmark. Returns the new tags, or null when skipped / closed.
@@ -65,10 +68,65 @@ class _PhotoTagSheetState extends State<_PhotoTagSheet> {
         : widget.defaultLandmark,
   );
 
+  bool _locating = false;
+
   @override
   void dispose() {
     _landmark.dispose();
     super.dispose();
+  }
+
+  /// Fills the landmark with the area name of where the phone is now.
+  Future<void> _useCurrentArea() async {
+    if (_locating) return;
+    setState(() => _locating = true);
+    final messenger = ScaffoldMessenger.of(context);
+
+    try {
+      if (!await ensureLocationReady(context)) return;
+
+      Position position;
+      try {
+        // A quick fix is enough for an area name.
+        position = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            timeLimit: Duration(seconds: 15),
+          ),
+        );
+      } catch (_) {
+        final last = await Geolocator.getLastKnownPosition();
+        if (last == null) rethrow;
+        position = last;
+      }
+
+      final area = await LocationService().getAreaName(
+        latitude: position.latitude,
+        longitude: position.longitude,
+      );
+      if (!mounted) return;
+
+      if (area == unknownArea) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Could not find the area name. Check your internet connection.',
+            ),
+          ),
+        );
+        return;
+      }
+      _landmark.text = area;
+      _landmark.selection = TextSelection.collapsed(offset: area.length);
+    } catch (_) {
+      if (mounted) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Could not get your current location.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _locating = false);
+    }
   }
 
   void _save() {
@@ -199,10 +257,27 @@ class _PhotoTagSheetState extends State<_PhotoTagSheet> {
                 controller: _landmark,
                 readOnly: ro,
                 textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   hintText: 'e.g. near 8B bus stand',
-                  prefixIcon: Icon(Icons.place_outlined),
-                  border: OutlineInputBorder(),
+                  prefixIcon: const Icon(Icons.place_outlined),
+                  border: const OutlineInputBorder(),
+                  // Fill in the area name of the current location.
+                  suffixIcon: ro
+                      ? null
+                      : _locating
+                      ? const Padding(
+                          padding: EdgeInsets.all(14),
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : IconButton(
+                          tooltip: 'Use current area',
+                          icon: const Icon(Icons.my_location),
+                          onPressed: _useCurrentArea,
+                        ),
                 ),
               ),
 
