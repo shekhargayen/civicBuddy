@@ -4,7 +4,7 @@
 
 Only the latest release of CivicBuddy receives security fixes. The app
 offers updates automatically, so please make sure you are on the newest
-version from [Releases](https://github.com/Saku2025/civicBuddy/releases/latest)
+version from [Releases](https://github.com/shekhargayen/civicBuddy/releases/latest)
 before reporting.
 
 | Version | Supported |
@@ -19,10 +19,10 @@ pull requests.**
 
 Report them privately through GitHub instead:
 
-1. Open the [Security tab](https://github.com/Saku2025/civicBuddy/security)
+1. Open the [Security tab](https://github.com/shekhargayen/civicBuddy/security)
    of this repository.
 2. Click **Report a vulnerability**
-   ([direct link](https://github.com/Saku2025/civicBuddy/security/advisories/new)).
+   ([direct link](https://github.com/shekhargayen/civicBuddy/security/advisories/new)).
 3. Describe the problem, the app version, the steps to reproduce it and
    what an attacker could do with it.
 

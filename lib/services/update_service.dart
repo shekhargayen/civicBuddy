@@ -22,7 +22,7 @@ class UpdateInfo {
 }
 
 class UpdateService {
-  static const String _repositoryOwner = 'Saku2025';
+  static const String _repositoryOwner = 'shekhargayen';
   static const String _repositoryName = 'civicBuddy';
 
   static const String _latestReleaseUrl =
