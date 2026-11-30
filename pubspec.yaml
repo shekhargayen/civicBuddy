@@ -4,7 +4,7 @@ description: "CivicBuddy - field surveys of garbage hotspots with GPS, photos an
 
 publish_to: 'none'
 
-version: 1.8.24+40
+version: 1.8.25+41
 
 environment:
   sdk: ^3.13.0
