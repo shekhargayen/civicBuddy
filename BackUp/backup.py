@@ -279,6 +279,14 @@ def export_database(surveys: list, out_dir: str) -> None:
             *[answer_for(p.get("surveyor_answers"), t) for t, _ in pq]]
            for s, p in points])
 
+    write("photos.csv",
+          ["survey_id", "point_number", "photo_number", "storage_path",
+           "garbage_types", "cleanliness", "landmark"],
+          [[s.get("survey_id"), p.get("point_number"), x.get("photo_number") or i + 1,
+            x.get("storage_path"), " | ".join(x.get("garbage_types") or []),
+            x.get("cleanliness") or "", x.get("landmark") or ""]
+           for s, p in points for i, x in enumerate(p.get("photos") or [])])
+
     citizens = [(s, c) for s in newest_first for c in citizens_of(s.get("survey_data") or {})]
     cq = question_columns(c.get("answers") for _, c in citizens)
     write("citizen_interviews.csv",

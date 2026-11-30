@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../services/photo_tags.dart';
 import '../services/survey_service.dart';
 
 class PreviousSurveysScreen extends StatefulWidget {
@@ -630,6 +631,30 @@ class _PointCard extends StatelessWidget {
                   ),
                 ),
               ),
+
+              // Tags of each photo (app v1.8.25+).
+              for (final (index, photo) in photos.indexed)
+                if (PhotoTags.fromJson(photo).isTagged)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.sell_outlined,
+                          size: 16,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Photo ${index + 1}: '
+                            '${PhotoTags.fromJson(photo).summary}',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
             ],
 
             const Divider(height: 24),

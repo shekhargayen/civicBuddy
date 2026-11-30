@@ -45,7 +45,7 @@ at most.
 | Step | Name | What happens | If it fails |
 |---|---|---|---|
 | 1 | **Health check** | Can the job reach Supabase **and** Google Drive? | Stop, change nothing, email |
-| 2 | **Database export** (read-only) | All rows of the `surveys` table → `surveys.json` (exact copy) + `surveys.csv`, `points.csv`, `citizen_interviews.csv` → Drive `db/<date>/` | Stop, email |
+| 2 | **Database export** (read-only) | All rows of the `surveys` table → `surveys.json` (exact copy) + `surveys.csv`, `points.csv`, `photos.csv` (photo tags), `citizen_interviews.csv` → Drive `db/<date>/` | Stop, email |
 | 3 | **Photos: incremental copy** | Compares Supabase's `survey-photos` bucket with Drive. Photos already in Drive (same size) are skipped; only **new or changed** photos are copied. Nothing is ever deleted in Drive. | Stop, email |
 | 4 | **Verify backup** | Is every Supabase photo in Drive with the same size? Does the export contain every survey? | Run marked failed, email, **no cleanup**. The next run fills the gaps. |
 | 5 | **Report & tidy** | Adds a line to `backup_log.csv` (date, surveys, photos, MB copied, storage used). Keeps the last 12 weekly database exports plus one per month forever. Photos are never pruned. | |
@@ -121,7 +121,7 @@ at most.
 ```
 CivicBuddy-Backup/
 ├── db/
-│   ├── 2026-11-23/   surveys.json, surveys.csv, points.csv, citizen_interviews.csv
+│   ├── 2026-11-23/   surveys.json, surveys.csv, points.csv, photos.csv, citizen_interviews.csv
 │   └── 2026-11-30/   …
 ├── photos/
 │   └── <user>/<survey>/point_N/photo_N.jpg     full-size originals, never deleted

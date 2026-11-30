@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/auth_service.dart';
+import '../services/photo_tags.dart';
 import '../services/survey_service.dart';
 import '../services/upload_queue.dart';
 import 'previous_surveys_screen.dart';
@@ -41,6 +42,7 @@ class _MapItem {
     required this.accuracy,
     required this.cleanliness,
     required this.photoPaths,
+    this.photoTags = const [],
     required this.details,
   });
 
@@ -66,6 +68,9 @@ class _MapItem {
 
   // Every photo of the point (empty for interviews).
   final List<String> photoPaths;
+
+  // Tags of each photo, same order as [photoPaths].
+  final List<PhotoTags> photoTags;
 
   // Interview: "Occupation · Gender · Age".
   final String? details;
@@ -147,6 +152,9 @@ class _SurveyMapScreenState extends State<SurveyMapScreen>
   // The point / interview whose glass bubble is open.
   _MapItem? _selected;
 
+  // Photo shown in the bubble's gallery (for its tag line).
+  final ValueNotifier<int> _photoPage = ValueNotifier(0);
+
   @override
   void initState() {
     super.initState();
@@ -156,6 +164,7 @@ class _SurveyMapScreenState extends State<SurveyMapScreen>
   @override
   void dispose() {
     _pulse.dispose();
+    _photoPage.dispose();
     _mapController.dispose();
     super.dispose();
   }
@@ -251,6 +260,11 @@ class _SurveyMapScreenState extends State<SurveyMapScreen>
               for (final photo in photos)
                 if ((photo['storage_path']?.toString() ?? '').isNotEmpty)
                   photo['storage_path'].toString(),
+            ],
+            photoTags: [
+              for (final photo in photos)
+                if ((photo['storage_path']?.toString() ?? '').isNotEmpty)
+                  PhotoTags.fromJson(photo),
             ],
             details: null,
           ),
@@ -524,6 +538,7 @@ class _SurveyMapScreenState extends State<SurveyMapScreen>
 
   /// Opens the glass bubble above [item], moving the map so it fits.
   void _showItem(_MapItem item) {
+    _photoPage.value = 0;
     setState(() => _selected = item);
     // Put the point below the centre, leaving room for the bubble above.
     _mapController.move(
@@ -630,10 +645,29 @@ class _SurveyMapScreenState extends State<SurveyMapScreen>
                 // A new point starts again at its first photo.
                 key: ObjectKey(item),
                 paths: item.photoPaths,
+                page: _photoPage,
               ),
             ],
           ],
         ),
+        // Tags of the photo shown in the gallery.
+        if (item.photoTags.any((t) => t.isTagged))
+          ValueListenableBuilder<int>(
+            valueListenable: _photoPage,
+            builder: (context, page, _) {
+              final tags = page < item.photoTags.length
+                  ? item.photoTags[page]
+                  : PhotoTags();
+              return Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: line(
+                  Icons.sell_outlined,
+                  'Photo ${page + 1}: '
+                  '${tags.isTagged ? tags.summary : 'not tagged'}',
+                ),
+              );
+            },
+          ),
         const SizedBox(height: 8),
         SizedBox(
           width: double.infinity,
@@ -1177,9 +1211,12 @@ class _PulsingMarker extends StatelessWidget {
 
 /// All photos of a point: swipe left/right, with a dot per photo below.
 class _PhotoCarousel extends StatefulWidget {
-  const _PhotoCarousel({super.key, required this.paths});
+  const _PhotoCarousel({super.key, required this.paths, required this.page});
 
   final List<String> paths;
+
+  // Current photo, shared with the bubble's tag line.
+  final ValueNotifier<int> page;
 
   static const double size = 104;
 
@@ -1245,7 +1282,10 @@ class _PhotoCarouselState extends State<_PhotoCarousel> {
                 return PageView.builder(
                   controller: _pages,
                   itemCount: count,
-                  onPageChanged: (page) => setState(() => _page = page),
+                  onPageChanged: (page) {
+                    setState(() => _page = page);
+                    widget.page.value = page;
+                  },
                   itemBuilder: (context, i) {
                     final url = urls[widget.paths[i]];
                     if (url == null) {

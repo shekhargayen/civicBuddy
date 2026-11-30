@@ -7,11 +7,13 @@ import 'package:flutter/material.dart';
 import '../services/auth_service.dart';
 import '../services/draft_service.dart';
 import '../services/location_service.dart';
+import '../services/photo_tags.dart';
 import '../services/survey_uploader.dart';
 import '../services/upload_queue.dart';
 
 import 'camera_screen.dart';
 import 'location_prompt.dart';
+import 'photo_tag_sheet.dart';
 import 'upload_progress_view.dart';
 
 class StartSurveyScreen extends StatefulWidget {
@@ -150,6 +152,12 @@ class _SurveyPoint {
 
   final List<XFile> photos = [];
 
+  // Tags per photo, by the photo's file path (untagged photos have none).
+  final Map<String, PhotoTags> photoTags = {};
+
+  int get taggedPhotoCount =>
+      photos.where((p) => photoTags[p.path]?.isTagged ?? false).length;
+
   final Map<int, String> answers = {};
 
   // Draft (local) format.
@@ -161,6 +169,11 @@ class _SurveyPoint {
     'area': area,
     'accuracy_m': accuracy,
     'photos': [for (final photo in photos) photo.path],
+    'photo_tags': {
+      for (final photo in photos)
+        if (photoTags[photo.path]?.isTagged ?? false)
+          photo.path: photoTags[photo.path]!.toJson(),
+    },
     'answers': {
       for (final entry in answers.entries) '${entry.key}': entry.value,
     },
@@ -184,6 +197,15 @@ class _SurveyPoint {
       for (final path in photos) {
         if (path is String && File(path).existsSync()) {
           point.photos.add(XFile(path));
+        }
+      }
+    }
+
+    final tags = json['photo_tags'];
+    if (tags is Map) {
+      for (final photo in point.photos) {
+        if (tags[photo.path] != null) {
+          point.photoTags[photo.path] = PhotoTags.fromJson(tags[photo.path]);
         }
       }
     }
@@ -564,6 +586,29 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
 
     setState(() => point.photos.add(photo));
     await _saveDraft();
+
+    // Tag it right away while on the spot (Skip leaves it untagged).
+    if (mounted) await _editPhotoTags(point, point.photos.length - 1);
+  }
+
+  /// Opens the tag sheet for one photo of a point; read-only once the
+  /// survey is submitted or queued.
+  Future<void> _editPhotoTags(_SurveyPoint point, int index) async {
+    if (index < 0 || index >= point.photos.length) return;
+    final path = point.photos[index].path;
+
+    final tags = await showPhotoTagSheet(
+      context,
+      photoPath: path,
+      initial: point.photoTags[path] ?? PhotoTags(),
+      defaultLandmark: point.area == unknownArea ? '' : point.area,
+      title: 'Point ${point.number} · photo ${index + 1}',
+      readOnly: _surveyEnded,
+    );
+
+    if (tags == null || !mounted || _surveyEnded) return;
+    setState(() => point.photoTags[path] = tags);
+    await _saveDraft();
   }
 
   /// Removes one photo from a point (after confirming) and deletes its file.
@@ -626,7 +671,10 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
 
     if (confirmed != true || !mounted) return;
 
-    setState(() => point.photos.remove(photo));
+    setState(() {
+      point.photos.remove(photo);
+      point.photoTags.remove(photo.path);
+    });
 
     await DraftService.deletePhoto(photo.path);
     await _saveDraft();
@@ -830,6 +878,35 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
       if (_interviews.isEmpty) return;
     }
 
+    // Tags are optional, but remind about untagged photos once.
+    final photos = _points.fold<int>(0, (sum, p) => sum + p.photos.length);
+    final untagged =
+        photos - _points.fold<int>(0, (sum, p) => sum + p.taggedPhotoCount);
+    if (untagged > 0) {
+      final submit = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(Icons.sell_outlined),
+          title: const Text('Some photos have no tags'),
+          content: Text(
+            '$untagged of $photos photo(s) are not tagged yet. Tap a photo '
+            'in a point to add garbage type, cleanliness and landmark.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Tag photos'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      );
+      if (submit != true || !mounted) return;
+    }
+
     setState(() => _checkingNetwork = true);
     final network = await UploadQueue.checkNetwork();
     if (!mounted) return;
@@ -916,6 +993,13 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
           'captured_at': point.capturedAt.toUtc().toIso8601String(),
           'accuracy_m': point.accuracy,
           'photo_paths': [for (final photo in point.photos) photo.path],
+          // Same order as photo_paths; null for an untagged photo.
+          'photo_tags': [
+            for (final photo in point.photos)
+              (point.photoTags[photo.path]?.isTagged ?? false)
+                  ? point.photoTags[photo.path]!.toJson()
+                  : null,
+          ],
           'surveyor_answers': {
             for (var i = 0; i < _surveyorQuestions.length; i++)
               _surveyorQuestions[i]['question'] as String: point.answers[i],
@@ -1348,7 +1432,8 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
                               children: [
                                 Expanded(
                                   child: Text(
-                                    'Photos: ${point.photos.length}/$_maxPhotosPerPoint',
+                                    'Photos: ${point.photos.length}/$_maxPhotosPerPoint'
+                                    '${point.photos.isEmpty ? '' : ' · tagged ${point.taggedPhotoCount}/${point.photos.length}'}',
                                   ),
                                 ),
 
@@ -1383,21 +1468,46 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
 
                                   itemBuilder: (_, i) => Stack(
                                     children: [
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(8),
+                                      // Tap a photo to add or edit its tags.
+                                      GestureDetector(
+                                        onTap: () => _editPhotoTags(point, i),
 
-                                        child: Image.file(
-                                          File(point.photos[i].path),
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
 
-                                          width: 82,
+                                          child: Image.file(
+                                            File(point.photos[i].path),
 
-                                          height: 82,
+                                            width: 82,
 
-                                          // Decode small: full-resolution
-                                          // photos would use lots of memory.
-                                          cacheWidth: 246,
+                                            height: 82,
 
-                                          fit: BoxFit.cover,
+                                            // Decode small: full-resolution
+                                            // photos would use lots of memory.
+                                            cacheWidth: 246,
+
+                                            fit: BoxFit.cover,
+                                          ),
+                                        ),
+                                      ),
+
+                                      Positioned(
+                                        left: 3,
+
+                                        bottom: 3,
+
+                                        child: IgnorePointer(
+                                          child: _TagBadge(
+                                            tagged:
+                                                point
+                                                    .photoTags[point
+                                                        .photos[i]
+                                                        .path]
+                                                    ?.isTagged ??
+                                                false,
+                                          ),
                                         ),
                                       ),
 
@@ -2242,6 +2352,29 @@ class _QuestionnaireScreenState extends State<_QuestionnaireScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Small badge on a photo thumbnail: green tag when tagged, grey when not.
+class _TagBadge extends StatelessWidget {
+  const _TagBadge({required this.tagged});
+
+  final bool tagged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: tagged ? const Color(0xFF2E9E50) : Colors.black54,
+        shape: BoxShape.circle,
+      ),
+      child: Icon(
+        tagged ? Icons.sell : Icons.sell_outlined,
+        size: 12,
+        color: Colors.white,
       ),
     );
   }

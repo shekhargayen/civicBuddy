@@ -450,6 +450,23 @@ async function buildZip(selected, includePhotos, userEmail) {
     ),
   );
 
+  // 3b. photos.csv: one row per photo with its tags (app v1.8.25+).
+  top.file(
+    'photos.csv',
+    toCsv(
+      ['survey_id', 'point_number', 'photo_number', 'file', 'garbage_types',
+        'cleanliness', 'landmark'],
+      allPoints.flatMap(({ survey, point }) =>
+        photosOf(point).map((photo, i) => [
+          survey.survey_id, point.point_number, photo.photo_number ?? i + 1,
+          photoFiles.get(photo.storage_path) || photo.storage_path,
+          Array.isArray(photo.garbage_types) ? photo.garbage_types.join(' | ') : '',
+          photo.cleanliness || '', photo.landmark || '',
+        ]),
+      ),
+    ),
+  );
+
   // 4. citizen_interviews.csv: fixed columns, then one per citizen question.
   const allCitizens = selected.flatMap((s) =>
     citizensOf(s).map((c, i) => ({ survey: s, citizen: c, number: c.interview_number ?? i + 1 })),
@@ -492,6 +509,7 @@ async function buildZip(selected, includePhotos, userEmail) {
       '',
       'surveys.csv              One row per survey.',
       'points.csv               One row per survey point, with every surveyor question as a column.',
+      'photos.csv               One row per photo: file, garbage types, cleanliness, landmark (tags).',
       'citizen_interviews.csv   One row per citizen interview, with every citizen question as a column.',
       'surveys/<survey ID>/     survey.json (full data) and photos (point_N/photo_N.jpg).',
       'all_surveys.json         All data exactly as stored in the database.',

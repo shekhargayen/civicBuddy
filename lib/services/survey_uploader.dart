@@ -70,6 +70,18 @@ class SurveyUploader extends ChangeNotifier {
       for (final path in point['photo_paths'] as List) path.toString(),
   ];
 
+  /// Tags of the point's [index]-th photo (`photo_tags` list), or null.
+  static Map<String, dynamic>? _photoTag(
+    Map<String, dynamic> point,
+    int index,
+  ) {
+    final tags = point['photo_tags'];
+    if (tags is! List || index >= tags.length || tags[index] is! Map) {
+      return null;
+    }
+    return Map<String, dynamic>.from(tags[index] as Map);
+  }
+
   static String _key(Map<String, dynamic> point, int index, String path) =>
       '${point['point_number']}_${index}_$path';
 
@@ -165,12 +177,15 @@ class SurveyUploader extends ChangeNotifier {
         for (final point in points)
           {
             for (final entry in point.entries)
-              if (entry.key != 'photo_paths') entry.key: entry.value,
+              if (entry.key != 'photo_paths' && entry.key != 'photo_tags')
+                entry.key: entry.value,
             'photos': [
               for (final (index, path) in _photoPaths(point).indexed)
                 {
                   'storage_path': _uploaded[_key(point, index, path)],
                   'photo_number': index + 1,
+                  // garbage_types, cleanliness, landmark (if tagged).
+                  ...?_photoTag(point, index),
                 },
             ],
           },
