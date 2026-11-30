@@ -144,6 +144,32 @@ class _PhotoTagSheetState extends State<_PhotoTagSheet> {
     );
   }
 
+  /// A garbage-type chip in that type's colour: a coloured dot, and a
+  /// tinted chip with a coloured border when selected.
+  Widget _garbageChip(
+    String type, {
+    required bool selected,
+    required ValueChanged<bool>? onSelected,
+  }) {
+    final color = garbageTypeColor(type);
+    return FilterChip(
+      avatar: selected ? null : CircleAvatar(radius: 6, backgroundColor: color),
+      label: Text(type),
+      selected: selected,
+      showCheckmark: true,
+      checkmarkColor: color,
+      selectedColor: color.withValues(alpha: 0.22),
+      side: BorderSide(
+        color: selected ? color : color.withValues(alpha: 0.45),
+        width: selected ? 1.6 : 1,
+      ),
+      labelStyle: selected
+          ? TextStyle(fontWeight: FontWeight.w700, color: color)
+          : null,
+      onSelected: onSelected,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -219,16 +245,23 @@ class _PhotoTagSheetState extends State<_PhotoTagSheet> {
                 runSpacing: 4,
                 children: [
                   for (final t in PhotoTags.garbageTypeOptions)
-                    FilterChip(
-                      label: Text(t),
+                    _garbageChip(
+                      t,
                       selected: _types.contains(t),
                       onSelected: ro
                           ? null
                           : (on) => setState(() {
-                              if (on) {
-                                _types.add(t);
-                              } else {
+                              if (!on) {
                                 _types.remove(t);
+                              } else if (t == PhotoTags.clean) {
+                                // Clean = no garbage: clears the other types.
+                                _types
+                                  ..clear()
+                                  ..add(t);
+                              } else {
+                                _types
+                                  ..remove(PhotoTags.clean)
+                                  ..add(t);
                               }
                             }),
                     ),
@@ -316,3 +349,17 @@ class _PhotoTagSheetState extends State<_PhotoTagSheet> {
     );
   }
 }
+
+/// Colour of each garbage-type tag (also usable elsewhere in the app).
+Color garbageTypeColor(String type) => switch (type) {
+  PhotoTags.clean => const Color(0xFF2E9E50), // green
+  'Plastic' => const Color(0xFF2F6FDB), // blue
+  'Paper' => const Color(0xFFC28A00), // amber
+  'Glass' => const Color(0xFF00897B), // teal
+  'Metal' => const Color(0xFF607D8B), // steel grey
+  'Organic/Food' => const Color(0xFF8D6E63), // brown
+  'Construction/Debris' => const Color(0xFFE67E22), // orange
+  'E-waste' => const Color(0xFF8E44AD), // purple
+  'Cloth' => const Color(0xFFC2185B), // pink
+  _ => const Color(0xFF757575), // Other: grey
+};

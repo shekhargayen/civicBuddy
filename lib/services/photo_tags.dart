@@ -4,7 +4,11 @@ class PhotoTags {
   PhotoTags({List<String>? garbageTypes, this.cleanliness, this.landmark = ''})
     : garbageTypes = garbageTypes ?? [];
 
+  /// "Clean" means no garbage in the photo; it excludes the other types.
+  static const String clean = 'Clean';
+
   static const List<String> garbageTypeOptions = [
+    clean,
     'Plastic',
     'Paper',
     'Glass',
