@@ -489,12 +489,14 @@ async function buildZip(selected, includePhotos, userEmail) {
     'landmarks.csv',
     toCsv(
       ['survey_id', 'point_number', 'landmark_number', 'file', 'name', 'type',
-        'point_latitude', 'point_longitude', 'point_area'],
+        'garbage_types', 'cleanliness', 'point_latitude', 'point_longitude', 'point_area'],
       allPoints.flatMap(({ survey, point }) =>
         landmarksOf(point).map((landmark, i) => [
           survey.survey_id, point.point_number, landmark.landmark_number ?? i + 1,
           photoFiles.get(landmark.storage_path) || landmark.storage_path,
           landmark.name || '', landmark.type || '',
+          Array.isArray(landmark.garbage_types) ? landmark.garbage_types.join(' | ') : '',
+          landmark.cleanliness || '',
           point.latitude, point.longitude, point.area || '',
         ]),
       ),
@@ -544,7 +546,7 @@ async function buildZip(selected, includePhotos, userEmail) {
       'surveys.csv              One row per survey.',
       'points.csv               One row per survey point, with every surveyor question as a column.',
       'photos.csv               One row per photo: file, garbage types, cleanliness (tags).',
-      'landmarks.csv            One row per landmark photo: file, name, type, point location.',
+      'landmarks.csv            One row per landmark photo: file, name, type, garbage types, cleanliness, point location.',
       'citizen_interviews.csv   One row per citizen interview, with every citizen question as a column.',
       'surveys/<survey ID>/     survey.json (full data) and photos (point_N/photo_N.jpg).',
       'all_surveys.json         All data exactly as stored in the database.',

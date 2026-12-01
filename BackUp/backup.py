@@ -289,9 +289,10 @@ def export_database(surveys: list, out_dir: str) -> None:
 
     write("landmarks.csv",
           ["survey_id", "point_number", "landmark_number", "storage_path", "name", "type",
-           "point_latitude", "point_longitude", "point_area"],
+           "garbage_types", "cleanliness", "point_latitude", "point_longitude", "point_area"],
           [[s.get("survey_id"), p.get("point_number"), x.get("landmark_number") or i + 1,
             x.get("storage_path"), x.get("name") or "", x.get("type") or "",
+            " | ".join(x.get("garbage_types") or []), x.get("cleanliness") or "",
             p.get("latitude"), p.get("longitude"), p.get("area")]
            for s, p in points for i, x in enumerate(p.get("landmarks") or [])])
 

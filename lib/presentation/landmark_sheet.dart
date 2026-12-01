@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../services/landmark_tags.dart';
+import '../services/photo_tags.dart';
 import 'location_prompt.dart';
+import 'photo_tag_sheet.dart';
 
 /// Bottom sheet to tag a landmark photo: its name (with a button that fills
 /// in the current area) and its type. Returns the tags, or null when
@@ -55,6 +57,10 @@ class _LandmarkSheetState extends State<_LandmarkSheet> {
 
   late String? _type = widget.initial.type;
 
+  late final Set<String> _garbageTypes = {...widget.initial.garbageTypes};
+
+  late String? _cleanliness = widget.initial.cleanliness;
+
   bool _locating = false;
 
   @override
@@ -82,9 +88,25 @@ class _LandmarkSheetState extends State<_LandmarkSheet> {
     final colors = theme.colorScheme;
     final ro = widget.readOnly;
 
-    Widget label(String text) => Padding(
+    Widget label(String text, [String? hint]) => Padding(
       padding: const EdgeInsets.only(top: 16, bottom: 8),
-      child: Text(text, style: const TextStyle(fontWeight: FontWeight.w700)),
+      child: Text.rich(
+        TextSpan(
+          text: text,
+          style: const TextStyle(fontWeight: FontWeight.w700),
+          children: [
+            if (hint != null)
+              TextSpan(
+                text: '  $hint',
+                style: TextStyle(
+                  fontWeight: FontWeight.w400,
+                  color: colors.onSurfaceVariant,
+                  fontSize: 12.5,
+                ),
+              ),
+          ],
+        ),
+      ),
     );
 
     return Padding(
@@ -173,6 +195,18 @@ class _LandmarkSheetState extends State<_LandmarkSheet> {
                 ],
               ),
 
+              label('Garbage type', ro ? null : 'select all that apply'),
+              GarbageTypeChips(
+                selected: _garbageTypes,
+                onChanged: ro ? null : (_) => setState(() {}),
+              ),
+
+              label('Cleanliness', ro ? null : 'around the landmark'),
+              CleanlinessChips(
+                selected: _cleanliness,
+                onChanged: ro ? null : (c) => setState(() => _cleanliness = c),
+              ),
+
               const SizedBox(height: 20),
               if (ro)
                 SizedBox(
@@ -196,7 +230,16 @@ class _LandmarkSheetState extends State<_LandmarkSheet> {
                       child: FilledButton.icon(
                         onPressed: () => Navigator.pop(
                           context,
-                          LandmarkTags(name: _name.text.trim(), type: _type),
+                          LandmarkTags(
+                            name: _name.text.trim(),
+                            type: _type,
+                            // Keep the options' order.
+                            garbageTypes: [
+                              for (final t in PhotoTags.garbageTypeOptions)
+                                if (_garbageTypes.contains(t)) t,
+                            ],
+                            cleanliness: _cleanliness,
+                          ),
                         ),
                         icon: const Icon(Icons.save_outlined),
                         label: const Text('Save landmark'),

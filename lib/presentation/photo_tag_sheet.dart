@@ -70,32 +70,6 @@ class _PhotoTagSheetState extends State<_PhotoTagSheet> {
     );
   }
 
-  /// A garbage-type chip in that type's colour: a coloured dot, and a
-  /// tinted chip with a coloured border when selected.
-  Widget _garbageChip(
-    String type, {
-    required bool selected,
-    required ValueChanged<bool>? onSelected,
-  }) {
-    final color = garbageTypeColor(type);
-    return FilterChip(
-      avatar: selected ? null : CircleAvatar(radius: 6, backgroundColor: color),
-      label: Text(type),
-      selected: selected,
-      showCheckmark: true,
-      checkmarkColor: color,
-      selectedColor: color.withValues(alpha: 0.22),
-      side: BorderSide(
-        color: selected ? color : color.withValues(alpha: 0.45),
-        width: selected ? 1.6 : 1,
-      ),
-      labelStyle: selected
-          ? TextStyle(fontWeight: FontWeight.w700, color: color)
-          : null,
-      onSelected: onSelected,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -165,49 +139,15 @@ class _PhotoTagSheetState extends State<_PhotoTagSheet> {
               ),
 
               label('Garbage type', ro ? null : 'select all that apply'),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  for (final t in PhotoTags.garbageTypeOptions)
-                    _garbageChip(
-                      t,
-                      selected: _types.contains(t),
-                      onSelected: ro
-                          ? null
-                          : (on) => setState(() {
-                              if (!on) {
-                                _types.remove(t);
-                              } else if (t == PhotoTags.clean) {
-                                // Clean = no garbage: clears the other types.
-                                _types
-                                  ..clear()
-                                  ..add(t);
-                              } else {
-                                _types
-                                  ..remove(PhotoTags.clean)
-                                  ..add(t);
-                              }
-                            }),
-                    ),
-                ],
+              GarbageTypeChips(
+                selected: _types,
+                onChanged: ro ? null : (types) => setState(() {}),
               ),
 
               label('Cleanliness', ro ? null : 'in this photo'),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  for (final c in PhotoTags.cleanlinessOptions)
-                    ChoiceChip(
-                      label: Text(c),
-                      selected: _cleanliness == c,
-                      onSelected: ro
-                          ? null
-                          : (on) =>
-                                setState(() => _cleanliness = on ? c : null),
-                    ),
-                ],
+              CleanlinessChips(
+                selected: _cleanliness,
+                onChanged: ro ? null : (c) => setState(() => _cleanliness = c),
               ),
 
               // Landmark text saved by v1.8.25-1.8.26 (read-only now).
@@ -271,3 +211,101 @@ Color garbageTypeColor(String type) => switch (type) {
   'Cloth' => const Color(0xFFC2185B), // pink
   _ => const Color(0xFF757575), // Other: grey
 };
+
+/// Garbage-type chips (several can be selected), each in its type's colour.
+/// "Clean" excludes the other types. Changes [selected] in place, then calls
+/// [onChanged]; null [onChanged] makes them read-only.
+class GarbageTypeChips extends StatelessWidget {
+  const GarbageTypeChips({
+    super.key,
+    required this.selected,
+    required this.onChanged,
+  });
+
+  final Set<String> selected;
+
+  final ValueChanged<Set<String>>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        for (final type in PhotoTags.garbageTypeOptions)
+          _chip(type, selected.contains(type)),
+      ],
+    );
+  }
+
+  Widget _chip(String type, bool isSelected) {
+    final color = garbageTypeColor(type);
+    return FilterChip(
+      // A coloured dot, or a tinted chip with a coloured border when selected.
+      avatar: isSelected
+          ? null
+          : CircleAvatar(radius: 6, backgroundColor: color),
+      label: Text(type),
+      selected: isSelected,
+      showCheckmark: true,
+      checkmarkColor: color,
+      selectedColor: color.withValues(alpha: 0.22),
+      side: BorderSide(
+        color: isSelected ? color : color.withValues(alpha: 0.45),
+        width: isSelected ? 1.6 : 1,
+      ),
+      labelStyle: isSelected
+          ? TextStyle(fontWeight: FontWeight.w700, color: color)
+          : null,
+      onSelected: onChanged == null
+          ? null
+          : (on) {
+              if (!on) {
+                selected.remove(type);
+              } else if (type == PhotoTags.clean) {
+                // Clean = no garbage: clears the other types.
+                selected
+                  ..clear()
+                  ..add(type);
+              } else {
+                selected
+                  ..remove(PhotoTags.clean)
+                  ..add(type);
+              }
+              onChanged!(selected);
+            },
+    );
+  }
+}
+
+/// Cleanliness choice (one of [PhotoTags.cleanlinessOptions], or none);
+/// null [onChanged] makes it read-only.
+class CleanlinessChips extends StatelessWidget {
+  const CleanlinessChips({
+    super.key,
+    required this.selected,
+    required this.onChanged,
+  });
+
+  final String? selected;
+
+  final ValueChanged<String?>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        for (final c in PhotoTags.cleanlinessOptions)
+          ChoiceChip(
+            label: Text(c),
+            selected: selected == c,
+            onSelected: onChanged == null
+                ? null
+                : (on) => onChanged!(on ? c : null),
+          ),
+      ],
+    );
+  }
+}
