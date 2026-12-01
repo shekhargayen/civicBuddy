@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/auth_service.dart';
+import '../services/landmark_tags.dart';
 import '../services/photo_tags.dart';
 import '../services/survey_service.dart';
 import '../services/upload_queue.dart';
@@ -43,6 +44,7 @@ class _MapItem {
     required this.cleanliness,
     required this.photoPaths,
     this.photoTags = const [],
+    this.landmarkCount = 0,
     required this.details,
   });
 
@@ -69,8 +71,11 @@ class _MapItem {
   // Every photo of the point (empty for interviews).
   final List<String> photoPaths;
 
-  // Tags of each photo, same order as [photoPaths].
-  final List<PhotoTags> photoTags;
+  // Line shown under each gallery photo, same order as [photoPaths]:
+  // garbage photos first, then [landmarkCount] landmark photos.
+  final List<String> photoTags;
+
+  final int landmarkCount;
 
   // Interview: "Occupation · Gender · Age".
   final String? details;
@@ -245,6 +250,7 @@ class _SurveyMapScreenState extends State<SurveyMapScreen>
         if (lat == null || lng == null || (lat == 0 && lng == 0)) continue;
 
         final photos = _maps(point['photos']);
+        final landmarks = _maps(point['landmarks']);
         items.add(
           _MapItem(
             survey: survey,
@@ -256,16 +262,23 @@ class _SurveyMapScreenState extends State<SurveyMapScreen>
             date: DateTime.tryParse(point['captured_at']?.toString() ?? ''),
             accuracy: _number(point['accuracy_m']),
             cleanliness: _cleanlinessOf(point),
+            // Garbage photos, then landmark photos (one gallery).
             photoPaths: [
-              for (final photo in photos)
+              for (final photo in [...photos, ...landmarks])
                 if ((photo['storage_path']?.toString() ?? '').isNotEmpty)
                   photo['storage_path'].toString(),
             ],
             photoTags: [
-              for (final photo in photos)
+              for (final (i, photo) in photos.indexed)
                 if ((photo['storage_path']?.toString() ?? '').isNotEmpty)
-                  PhotoTags.fromJson(photo),
+                  'Photo ${i + 1}: '
+                      '${PhotoTags.fromJson(photo).isTagged ? PhotoTags.fromJson(photo).summary : 'not tagged'}',
+              for (final (i, landmark) in landmarks.indexed)
+                if ((landmark['storage_path']?.toString() ?? '').isNotEmpty)
+                  'Landmark ${i + 1}: '
+                      '${LandmarkTags.fromJson(landmark).isTagged ? LandmarkTags.fromJson(landmark).summary : 'no name'}',
             ],
+            landmarkCount: landmarks.length,
             details: null,
           ),
         );
@@ -650,20 +663,23 @@ class _SurveyMapScreenState extends State<SurveyMapScreen>
             ],
           ],
         ),
-        // Tags of the photo shown in the gallery.
-        if (item.photoTags.any((t) => t.isTagged))
+        // Tags of the photo (or landmark) shown in the gallery.
+        if (item.photoTags.isNotEmpty &&
+            (item.landmarkCount > 0 ||
+                item.photoTags.any((t) => !t.endsWith('not tagged'))))
           ValueListenableBuilder<int>(
             valueListenable: _photoPage,
             builder: (context, page, _) {
-              final tags = page < item.photoTags.length
+              final text = page < item.photoTags.length
                   ? item.photoTags[page]
-                  : PhotoTags();
+                  : '';
+              final isLandmark =
+                  page >= item.photoTags.length - item.landmarkCount;
               return Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: line(
-                  Icons.sell_outlined,
-                  'Photo ${page + 1}: '
-                  '${tags.isTagged ? tags.summary : 'not tagged'}',
+                  isLandmark ? Icons.place_outlined : Icons.sell_outlined,
+                  text,
                 ),
               );
             },

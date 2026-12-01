@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 
+import '../services/location_service.dart';
+
 // Native "Turn on location?" dialog, implemented in MainActivity.kt.
 const MethodChannel _locationSettings = MethodChannel(
   'civicbuddy/location_settings',
@@ -162,4 +164,47 @@ Future<void> _explainAndOpenSettings(
   );
 
   if (open == true) await openSettings();
+}
+
+/// Area name of where the phone is now (for landmark names), or null after
+/// telling the user why it failed.
+Future<String?> currentAreaName(BuildContext context) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    if (!await ensureLocationReady(context)) return null;
+
+    Position position;
+    try {
+      // A quick fix is enough for an area name.
+      position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 15),
+        ),
+      );
+    } catch (_) {
+      final last = await Geolocator.getLastKnownPosition();
+      if (last == null) rethrow;
+      position = last;
+    }
+
+    final area = await LocationService().getAreaName(
+      latitude: position.latitude,
+      longitude: position.longitude,
+    );
+    if (area == unknownArea) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Could not find the area name. Try again in a moment.'),
+        ),
+      );
+      return null;
+    }
+    return area;
+  } catch (_) {
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Could not get your current location.')),
+    );
+    return null;
+  }
 }

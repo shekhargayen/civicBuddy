@@ -45,6 +45,8 @@ class SurveyService {
     required int pointNumber,
     required File preparedFile,
     required int photoIndex,
+    // "photo" for garbage photos, "landmark" for landmark photos.
+    String kind = 'photo',
   }) async {
     final user = _client.auth.currentUser;
     if (user == null) {
@@ -53,7 +55,7 @@ class SurveyService {
 
     final safeSurveyId = surveyId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
     final path =
-        '${user.id}/$safeSurveyId/point_$pointNumber/photo_$photoIndex.jpg';
+        '${user.id}/$safeSurveyId/point_$pointNumber/${kind}_$photoIndex.jpg';
 
     await _client.storage
         .from(photoBucket)

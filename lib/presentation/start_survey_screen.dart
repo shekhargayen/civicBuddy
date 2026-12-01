@@ -6,12 +6,14 @@ import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
 import '../services/draft_service.dart';
+import '../services/landmark_tags.dart';
 import '../services/location_service.dart';
 import '../services/photo_tags.dart';
 import '../services/survey_uploader.dart';
 import '../services/upload_queue.dart';
 
 import 'camera_screen.dart';
+import 'landmark_sheet.dart';
 import 'location_prompt.dart';
 import 'photo_tag_sheet.dart';
 import 'upload_progress_view.dart';
@@ -155,6 +157,11 @@ class _SurveyPoint {
   // Tags per photo, by the photo's file path (untagged photos have none).
   final Map<String, PhotoTags> photoTags = {};
 
+  // Up to 3 photos of nearby landmarks, with name and type by file path.
+  final List<XFile> landmarkPhotos = [];
+
+  final Map<String, LandmarkTags> landmarkTags = {};
+
   int get taggedPhotoCount =>
       photos.where((p) => photoTags[p.path]?.isTagged ?? false).length;
 
@@ -173,6 +180,12 @@ class _SurveyPoint {
       for (final photo in photos)
         if (photoTags[photo.path]?.isTagged ?? false)
           photo.path: photoTags[photo.path]!.toJson(),
+    },
+    'landmark_photos': [for (final photo in landmarkPhotos) photo.path],
+    'landmark_tags': {
+      for (final photo in landmarkPhotos)
+        if (landmarkTags[photo.path]?.isTagged ?? false)
+          photo.path: landmarkTags[photo.path]!.toJson(),
     },
     'answers': {
       for (final entry in answers.entries) '${entry.key}': entry.value,
@@ -210,6 +223,21 @@ class _SurveyPoint {
       }
     }
 
+    final landmarks = json['landmark_photos'];
+    final landmarkTags = json['landmark_tags'];
+    if (landmarks is List) {
+      for (final path in landmarks) {
+        if (path is String && File(path).existsSync()) {
+          point.landmarkPhotos.add(XFile(path));
+          if (landmarkTags is Map && landmarkTags[path] != null) {
+            point.landmarkTags[path] = LandmarkTags.fromJson(
+              landmarkTags[path],
+            );
+          }
+        }
+      }
+    }
+
     point.answers.addAll(_answersFromJson(json['answers']));
     return point;
   }
@@ -219,6 +247,8 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
   final LocationService _locationService = LocationService();
 
   static const int _maxPhotosPerPoint = 10;
+
+  static const int _maxLandmarkPhotos = 3;
 
   final List<_SurveyPoint> _points = [];
 
@@ -601,7 +631,6 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
       context,
       photoPath: path,
       initial: point.photoTags[path] ?? PhotoTags(),
-      defaultLandmark: point.area == unknownArea ? '' : point.area,
       title: 'Point ${point.number} · photo ${index + 1}',
       readOnly: _surveyEnded,
     );
@@ -680,6 +709,162 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
     await _saveDraft();
   }
 
+  /// "Landmark" section of a point card: up to 3 photos of nearby
+  /// landmarks, each with a name and type.
+  Widget _landmarkSection(_SurveyPoint point, ColorScheme colors) {
+    final count = point.landmarkPhotos.length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Divider(height: 24),
+        Row(
+          children: [
+            Icon(Icons.place_outlined, size: 20, color: colors.primary),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                'Landmark ($count/$_maxLandmarkPhotos)',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+            if (!_surveyEnded)
+              OutlinedButton.icon(
+                onPressed: count >= _maxLandmarkPhotos
+                    ? null
+                    : () => _addLandmarkPhoto(point),
+                icon: const Icon(Icons.add_a_photo_outlined, size: 18),
+                label: const Text('Add Landmark'),
+              ),
+          ],
+        ),
+        if (count == 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              'Optional: photograph a nearby landmark (bus stop, shop, …).',
+              style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
+            ),
+          ),
+        for (final (i, photo) in point.landmarkPhotos.indexed)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => _editLandmark(point, i),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.file(
+                      File(photo.path),
+                      width: 56,
+                      height: 56,
+                      cacheWidth: 168,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      (point.landmarkTags[photo.path]?.isTagged ?? false)
+                          ? point.landmarkTags[photo.path]!.summary
+                          : 'Landmark ${i + 1}: tap to add name and type',
+                      style: (point.landmarkTags[photo.path]?.isTagged ?? false)
+                          ? null
+                          : TextStyle(color: colors.onSurfaceVariant),
+                    ),
+                  ),
+                  if (!_surveyEnded)
+                    IconButton(
+                      tooltip: 'Remove landmark photo',
+                      onPressed: () => _removeLandmarkPhoto(point, i),
+                      icon: const Icon(Icons.delete_outline),
+                    ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _addLandmarkPhoto(_SurveyPoint point) async {
+    if (_surveyEnded || point.landmarkPhotos.length >= _maxLandmarkPhotos) {
+      return;
+    }
+
+    final image = await Navigator.push<XFile>(
+      context,
+      MaterialPageRoute(builder: (_) => const CameraScreen()),
+    );
+    if (!mounted || image == null) return;
+
+    var photo = image;
+    try {
+      photo = XFile(await DraftService.storePhoto(_surveyId, image.path));
+    } catch (_) {
+      // Fall back to the camera's file; the photo is still usable now.
+    }
+    if (!mounted) return;
+
+    setState(() => point.landmarkPhotos.add(photo));
+    await _saveDraft();
+
+    // Name and type it right away (Skip leaves it untagged).
+    if (mounted) await _editLandmark(point, point.landmarkPhotos.length - 1);
+  }
+
+  Future<void> _editLandmark(_SurveyPoint point, int index) async {
+    if (index < 0 || index >= point.landmarkPhotos.length) return;
+    final path = point.landmarkPhotos[index].path;
+
+    final tags = await showLandmarkSheet(
+      context,
+      photoPath: path,
+      initial: point.landmarkTags[path] ?? LandmarkTags(),
+      title: 'Point ${point.number} · landmark ${index + 1}',
+      readOnly: _surveyEnded,
+    );
+
+    if (tags == null || !mounted || _surveyEnded) return;
+    setState(() => point.landmarkTags[path] = tags);
+    await _saveDraft();
+  }
+
+  Future<void> _removeLandmarkPhoto(_SurveyPoint point, int index) async {
+    if (_surveyEnded || index >= point.landmarkPhotos.length) return;
+    final photo = point.landmarkPhotos[index];
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove landmark photo?'),
+        content: Text(
+          'Landmark ${index + 1} of Point ${point.number} and its name and '
+          'type will be removed.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      point.landmarkPhotos.remove(photo);
+      point.landmarkTags.remove(photo.path);
+    });
+    await DraftService.deletePhoto(photo.path);
+    await _saveDraft();
+  }
+
   Future<void> _removePoint(_SurveyPoint point) async {
     if (_surveyEnded) return;
 
@@ -719,7 +904,7 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
       }
     });
 
-    for (final photo in point.photos) {
+    for (final photo in [...point.photos, ...point.landmarkPhotos]) {
       await DraftService.deletePhoto(photo.path);
     }
     await _saveDraft();
@@ -993,6 +1178,16 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
           'captured_at': point.capturedAt.toUtc().toIso8601String(),
           'accuracy_m': point.accuracy,
           'photo_paths': [for (final photo in point.photos) photo.path],
+          'landmark_photo_paths': [
+            for (final photo in point.landmarkPhotos) photo.path,
+          ],
+          // Same order as landmark_photo_paths; null if not named/typed.
+          'landmark_tags': [
+            for (final photo in point.landmarkPhotos)
+              (point.landmarkTags[photo.path]?.isTagged ?? false)
+                  ? point.landmarkTags[photo.path]!.toJson()
+                  : null,
+          ],
           // Same order as photo_paths; null for an untagged photo.
           'photo_tags': [
             for (final photo in point.photos)
@@ -1583,6 +1778,8 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
                                 ),
                               ],
                             ),
+
+                            _landmarkSection(point, colors),
                           ],
                         ),
                       ),

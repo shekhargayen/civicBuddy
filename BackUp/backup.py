@@ -287,6 +287,14 @@ def export_database(surveys: list, out_dir: str) -> None:
             x.get("cleanliness") or "", x.get("landmark") or ""]
            for s, p in points for i, x in enumerate(p.get("photos") or [])])
 
+    write("landmarks.csv",
+          ["survey_id", "point_number", "landmark_number", "storage_path", "name", "type",
+           "point_latitude", "point_longitude", "point_area"],
+          [[s.get("survey_id"), p.get("point_number"), x.get("landmark_number") or i + 1,
+            x.get("storage_path"), x.get("name") or "", x.get("type") or "",
+            p.get("latitude"), p.get("longitude"), p.get("area")]
+           for s, p in points for i, x in enumerate(p.get("landmarks") or [])])
+
     citizens = [(s, c) for s in newest_first for c in citizens_of(s.get("survey_data") or {})]
     cq = question_columns(c.get("answers") for _, c in citizens)
     write("citizen_interviews.csv",
@@ -451,7 +459,8 @@ def free_space(surveys: list, supabase_photos: dict, used: int, state: dict, wor
             log(f"Reached surveys newer than {PROTECT_DAYS} days: stopping")
             break
         for point in (survey.get("survey_data") or {}).get("points") or []:
-            for photo in point.get("photos") or []:
+            # Garbage photos and landmark photos alike.
+            for photo in (point.get("photos") or []) + (point.get("landmarks") or []):
                 path = photo.get("storage_path")
                 size = supabase_photos.get(path)
                 if not path or size is None or path in previews or size <= PREVIEW_MAX_BYTES:

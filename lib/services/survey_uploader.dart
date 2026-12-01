@@ -70,6 +70,23 @@ class SurveyUploader extends ChangeNotifier {
       for (final path in point['photo_paths'] as List) path.toString(),
   ];
 
+  static List<String> _landmarkPaths(Map<String, dynamic> point) => [
+    if (point['landmark_photo_paths'] is List)
+      for (final path in point['landmark_photo_paths'] as List) path.toString(),
+  ];
+
+  /// Name and type of the point's [index]-th landmark photo, or null.
+  static Map<String, dynamic>? _landmarkTag(
+    Map<String, dynamic> point,
+    int index,
+  ) {
+    final tags = point['landmark_tags'];
+    if (tags is! List || index >= tags.length || tags[index] is! Map) {
+      return null;
+    }
+    return Map<String, dynamic>.from(tags[index] as Map);
+  }
+
   /// Tags of the point's [index]-th photo (`photo_tags` list), or null.
   static Map<String, dynamic>? _photoTag(
     Map<String, dynamic> point,
@@ -82,8 +99,12 @@ class SurveyUploader extends ChangeNotifier {
     return Map<String, dynamic>.from(tags[index] as Map);
   }
 
-  static String _key(Map<String, dynamic> point, int index, String path) =>
-      '${point['point_number']}_${index}_$path';
+  static String _key(
+    Map<String, dynamic> point,
+    int index,
+    String path, {
+    String kind = 'photo',
+  }) => '${kind}_${point['point_number']}_${index}_$path';
 
   /// Replaces "Unknown Area" from the saved latitude/longitude where
   /// possible; leaves it if the lookup still fails.
@@ -112,12 +133,19 @@ class SurveyUploader extends ChangeNotifier {
     final points = _maps(submission['points']);
     final citizens = _maps(submission['citizens']);
 
-    final pending = <({Map<String, dynamic> point, int index, String path})>[
-      for (final point in points)
-        for (final (index, path) in _photoPaths(point).indexed)
-          if (!_uploaded.containsKey(_key(point, index, path)))
-            (point: point, index: index, path: path),
-    ];
+    final pending =
+        <({Map<String, dynamic> point, int index, String path, String kind})>[
+          for (final point in points) ...[
+            for (final (index, path) in _photoPaths(point).indexed)
+              if (!_uploaded.containsKey(_key(point, index, path)))
+                (point: point, index: index, path: path, kind: 'photo'),
+            for (final (index, path) in _landmarkPaths(point).indexed)
+              if (!_uploaded.containsKey(
+                _key(point, index, path, kind: 'landmark'),
+              ))
+                (point: point, index: index, path: path, kind: 'landmark'),
+          ],
+        ];
 
     preparing = true;
     photosDone = 0;
@@ -158,11 +186,13 @@ class SurveyUploader extends ChangeNotifier {
           p.point,
           p.index,
           p.path,
+          kind: p.kind,
         )] = await SurveyService.uploadPhoto(
           surveyId: surveyId,
           pointNumber: (p.point['point_number'] as num).toInt(),
           preparedFile: prepared[n],
           photoIndex: p.index + 1,
+          kind: p.kind,
         );
         photosDone++;
         bytesDone += await prepared[n].length();
@@ -177,17 +207,33 @@ class SurveyUploader extends ChangeNotifier {
         for (final point in points)
           {
             for (final entry in point.entries)
-              if (entry.key != 'photo_paths' && entry.key != 'photo_tags')
+              if (!const {
+                'photo_paths',
+                'photo_tags',
+                'landmark_photo_paths',
+                'landmark_tags',
+              }.contains(entry.key))
                 entry.key: entry.value,
             'photos': [
               for (final (index, path) in _photoPaths(point).indexed)
                 {
                   'storage_path': _uploaded[_key(point, index, path)],
                   'photo_number': index + 1,
-                  // garbage_types, cleanliness, landmark (if tagged).
+                  // garbage_types, cleanliness (if tagged).
                   ...?_photoTag(point, index),
                 },
             ],
+            // Landmark photos with their name and type.
+            if (_landmarkPaths(point).isNotEmpty)
+              'landmarks': [
+                for (final (index, path) in _landmarkPaths(point).indexed)
+                  {
+                    'storage_path':
+                        _uploaded[_key(point, index, path, kind: 'landmark')],
+                    'landmark_number': index + 1,
+                    ...?_landmarkTag(point, index),
+                  },
+              ],
           },
       ];
 

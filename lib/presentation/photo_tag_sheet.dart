@@ -1,21 +1,18 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
 
-import '../services/location_service.dart';
 import '../services/photo_tags.dart';
-import 'location_prompt.dart';
 
-/// Bottom sheet to tag one photo: garbage types (several), cleanliness (one)
-/// and a landmark. Returns the new tags, or null when skipped / closed.
+/// Bottom sheet to tag one photo: garbage types (several) and cleanliness
+/// (one). Returns the new tags, or null when skipped / closed. Landmarks
+/// have their own photos and sheet (landmark_sheet.dart).
 ///
 /// [readOnly] shows the tags without editing (submitted surveys).
 Future<PhotoTags?> showPhotoTagSheet(
   BuildContext context, {
   required String photoPath,
   required PhotoTags initial,
-  String defaultLandmark = '',
   String title = 'Tag this photo',
   bool readOnly = false,
 }) {
@@ -26,7 +23,6 @@ Future<PhotoTags?> showPhotoTagSheet(
     builder: (_) => _PhotoTagSheet(
       photoPath: photoPath,
       initial: initial,
-      defaultLandmark: defaultLandmark,
       title: title,
       readOnly: readOnly,
     ),
@@ -37,7 +33,6 @@ class _PhotoTagSheet extends StatefulWidget {
   const _PhotoTagSheet({
     required this.photoPath,
     required this.initial,
-    required this.defaultLandmark,
     required this.title,
     required this.readOnly,
   });
@@ -45,8 +40,6 @@ class _PhotoTagSheet extends StatefulWidget {
   final String photoPath;
 
   final PhotoTags initial;
-
-  final String defaultLandmark;
 
   final String title;
 
@@ -61,74 +54,6 @@ class _PhotoTagSheetState extends State<_PhotoTagSheet> {
 
   late String? _cleanliness = widget.initial.cleanliness;
 
-  // An untagged photo starts with the point's area as its landmark.
-  late final TextEditingController _landmark = TextEditingController(
-    text: widget.initial.landmark.isNotEmpty
-        ? widget.initial.landmark
-        : widget.defaultLandmark,
-  );
-
-  bool _locating = false;
-
-  @override
-  void dispose() {
-    _landmark.dispose();
-    super.dispose();
-  }
-
-  /// Fills the landmark with the area name of where the phone is now.
-  Future<void> _useCurrentArea() async {
-    if (_locating) return;
-    setState(() => _locating = true);
-    final messenger = ScaffoldMessenger.of(context);
-
-    try {
-      if (!await ensureLocationReady(context)) return;
-
-      Position position;
-      try {
-        // A quick fix is enough for an area name.
-        position = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.high,
-            timeLimit: Duration(seconds: 15),
-          ),
-        );
-      } catch (_) {
-        final last = await Geolocator.getLastKnownPosition();
-        if (last == null) rethrow;
-        position = last;
-      }
-
-      final area = await LocationService().getAreaName(
-        latitude: position.latitude,
-        longitude: position.longitude,
-      );
-      if (!mounted) return;
-
-      if (area == unknownArea) {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Could not find the area name. Try again in a moment.',
-            ),
-          ),
-        );
-        return;
-      }
-      _landmark.text = area;
-      _landmark.selection = TextSelection.collapsed(offset: area.length);
-    } catch (_) {
-      if (mounted) {
-        messenger.showSnackBar(
-          const SnackBar(content: Text('Could not get your current location.')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _locating = false);
-    }
-  }
-
   void _save() {
     Navigator.pop(
       context,
@@ -139,7 +64,8 @@ class _PhotoTagSheetState extends State<_PhotoTagSheet> {
             if (_types.contains(t)) t,
         ],
         cleanliness: _cleanliness,
-        landmark: _landmark.text.trim(),
+        // Landmark text from v1.8.25-1.8.26 is kept as it was.
+        landmark: widget.initial.landmark,
       ),
     );
   }
@@ -198,7 +124,6 @@ class _PhotoTagSheetState extends State<_PhotoTagSheet> {
     );
 
     return Padding(
-      // Keep the landmark field above the keyboard.
       padding: EdgeInsets.only(
         bottom: MediaQuery.of(context).viewInsets.bottom,
       ),
@@ -285,34 +210,17 @@ class _PhotoTagSheetState extends State<_PhotoTagSheet> {
                 ],
               ),
 
-              label('Landmark'),
-              TextField(
-                controller: _landmark,
-                readOnly: ro,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: InputDecoration(
-                  hintText: 'e.g. near 8B bus stand',
-                  prefixIcon: const Icon(Icons.place_outlined),
-                  border: const OutlineInputBorder(),
-                  // Fill in the area name of the current location.
-                  suffixIcon: ro
-                      ? null
-                      : _locating
-                      ? const Padding(
-                          padding: EdgeInsets.all(14),
-                          child: SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        )
-                      : IconButton(
-                          tooltip: 'Use current area',
-                          icon: const Icon(Icons.my_location),
-                          onPressed: _useCurrentArea,
-                        ),
+              // Landmark text saved by v1.8.25-1.8.26 (read-only now).
+              if (widget.initial.landmark.trim().isNotEmpty) ...[
+                label('Landmark'),
+                Row(
+                  children: [
+                    Icon(Icons.place_outlined, color: colors.onSurfaceVariant),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(widget.initial.landmark.trim())),
+                  ],
                 ),
-              ),
+              ],
 
               const SizedBox(height: 20),
               if (ro)

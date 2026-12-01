@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../services/landmark_tags.dart';
 import '../services/photo_tags.dart';
 import '../services/survey_service.dart';
 
@@ -557,6 +558,12 @@ class _PointCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
 
+    final landmarks = [
+      if (point['landmarks'] is List)
+        for (final l in point['landmarks'] as List)
+          if (l is Map) Map<String, dynamic>.from(l),
+    ];
+
     final photosRaw = point['photos'];
 
     final photos = photosRaw is List
@@ -689,6 +696,42 @@ class _PointCard extends StatelessWidget {
                 ),
               ),
             ),
+
+            // Landmark photos with name and type (app v1.8.27+).
+            if (landmarks.isNotEmpty) ...[
+              const Divider(height: 24),
+              Text(
+                'Landmark',
+                style: Theme.of(context).textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 110,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: landmarks.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (context, index) => _PrivateSurveyPhoto(
+                    photo: landmarks[index],
+                    allPaths: [
+                      for (final l in landmarks)
+                        l['storage_path']?.toString() ?? '',
+                    ],
+                    index: index,
+                    title: 'Point ${point['point_number'] ?? ''} · landmark',
+                  ),
+                ),
+              ),
+              for (final (index, landmark) in landmarks.indexed)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Landmark ${index + 1}: '
+                    '${LandmarkTags.fromJson(landmark).isTagged ? LandmarkTags.fromJson(landmark).summary : 'no name or type'}',
+                  ),
+                ),
+            ],
           ],
         ),
       ),

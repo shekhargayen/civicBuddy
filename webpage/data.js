@@ -86,6 +86,17 @@ function photosOf(point) {
     : [];
 }
 
+/** Landmark photos of a point (app v1.8.27+), with name and type. */
+function landmarksOf(point) {
+  return Array.isArray(point.landmarks)
+    ? point.landmarks.filter((l) => l && l.storage_path)
+    : [];
+}
+
+function landmarkCount(survey) {
+  return pointsOf(survey).reduce((sum, p) => sum + landmarksOf(p).length, 0);
+}
+
 function photoCount(survey) {
   return pointsOf(survey).reduce((sum, p) => sum + photosOf(p).length, 0);
 }
@@ -142,7 +153,8 @@ function listFolder(folder) {
 
 /** Size in bytes of each photo in [surveys]: storage path -> bytes. */
 async function photoSizes(list) {
-  const paths = list.flatMap((s) => pointsOf(s).flatMap((p) => photosOf(p).map((x) => x.storage_path)));
+  const paths = list.flatMap((s) => pointsOf(s).flatMap((p) =>
+    [...photosOf(p), ...landmarksOf(p)].map((x) => x.storage_path)));
   const sizes = new Map();
   await inParallel([...new Set(paths.map(folderOf))], 6, async (folder) => {
     const files = await listFolder(folder);
@@ -294,7 +306,7 @@ $('include-photos').addEventListener('change', updateSize);
 
 function updateSelection() {
   const selected = selectedSurveys();
-  const photos = selected.reduce((sum, s) => sum + photoCount(s), 0);
+  const photos = selected.reduce((sum, s) => sum + photoCount(s) + landmarkCount(s), 0);
   $('photo-count').textContent = `(${plural(photos, 'photo')})`;
   updateSize();
   $('download-label').textContent =
@@ -371,6 +383,11 @@ async function buildZip(selected, includePhotos, userEmail) {
         photoFiles.set(photo.storage_path, name);
         photoJobs.push({ path: photo.storage_path, name });
       });
+      landmarksOf(point).forEach((landmark, i) => {
+        const name = `${folder}/point_${point.point_number}/landmark_${landmark.landmark_number ?? i + 1}.jpg`;
+        photoFiles.set(landmark.storage_path, name);
+        photoJobs.push({ path: landmark.storage_path, name });
+      });
     }
   }
 
@@ -414,14 +431,14 @@ async function buildZip(selected, includePhotos, userEmail) {
     'surveys.csv',
     toCsv(
       ['survey_id', 'status', 'started_at', 'ended_at', 'submitted_at',
-        'duration_minutes', 'points', 'photos', 'citizen_interviews', 'surveyor_id',
+        'duration_minutes', 'points', 'photos', 'landmark_photos', 'citizen_interviews', 'surveyor_id',
         'downloaded_by_me'],
       selected.map((s) => {
         const start = new Date(s.started_at);
         const end = new Date(s.ended_at);
         const minutes = Number.isNaN(end - start) ? '' : Math.round((end - start) / 60000);
         return [s.survey_id, s.status, s.started_at, s.ended_at, s.created_at, minutes,
-          pointsOf(s).length, photoCount(s), citizensOf(s).length, s.user_id,
+          pointsOf(s).length, photoCount(s), landmarkCount(s), citizensOf(s).length, s.user_id,
           s.user_id === currentUserId ? 'yes' : 'no'];
       }),
     ),
@@ -462,6 +479,23 @@ async function buildZip(selected, includePhotos, userEmail) {
           photoFiles.get(photo.storage_path) || photo.storage_path,
           Array.isArray(photo.garbage_types) ? photo.garbage_types.join(' | ') : '',
           photo.cleanliness || '', photo.landmark || '',
+        ]),
+      ),
+    ),
+  );
+
+  // 3c. landmarks.csv: one row per landmark photo (app v1.8.27+).
+  top.file(
+    'landmarks.csv',
+    toCsv(
+      ['survey_id', 'point_number', 'landmark_number', 'file', 'name', 'type',
+        'point_latitude', 'point_longitude', 'point_area'],
+      allPoints.flatMap(({ survey, point }) =>
+        landmarksOf(point).map((landmark, i) => [
+          survey.survey_id, point.point_number, landmark.landmark_number ?? i + 1,
+          photoFiles.get(landmark.storage_path) || landmark.storage_path,
+          landmark.name || '', landmark.type || '',
+          point.latitude, point.longitude, point.area || '',
         ]),
       ),
     ),
@@ -509,7 +543,8 @@ async function buildZip(selected, includePhotos, userEmail) {
       '',
       'surveys.csv              One row per survey.',
       'points.csv               One row per survey point, with every surveyor question as a column.',
-      'photos.csv               One row per photo: file, garbage types, cleanliness, landmark (tags).',
+      'photos.csv               One row per photo: file, garbage types, cleanliness (tags).',
+      'landmarks.csv            One row per landmark photo: file, name, type, point location.',
       'citizen_interviews.csv   One row per citizen interview, with every citizen question as a column.',
       'surveys/<survey ID>/     survey.json (full data) and photos (point_N/photo_N.jpg).',
       'all_surveys.json         All data exactly as stored in the database.',
