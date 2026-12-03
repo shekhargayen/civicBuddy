@@ -74,7 +74,7 @@ function nextSunday() {
 
 // ------------------------------------------------------------ tabs
 
-const titles = { overview: 'Overview', releases: 'Releases', backups: 'Backup & checks', surveys: 'Surveys', map: 'Survey map', photos: 'Photos', users: 'Users', admins: 'Access' };
+const titles = { overview: 'Overview', releases: 'Releases', backups: 'Backup & checks', surveys: 'Surveys', map: 'Survey map', photos: 'Photos', users: 'Users', workflows: 'Workflows', admins: 'Access' };
 
 // Tabs a viewer may open; admins and owners see all.
 const VIEWER_TABS = ['map', 'photos', 'releases'];
@@ -91,6 +91,7 @@ function showTab(name) {
   if (name === 'admins') loadAdmins();
   if (name === 'map') loadMap();
   if (name === 'photos') loadPhotos();
+  if (name === 'workflows') loadWorkflows();
 }
 
 function goTo(name) {
@@ -304,6 +305,26 @@ async function loadUsers() {
     }));
   } catch (e) {
     $('user-table').innerHTML = `<tr><td class="empty">${esc(e.message)}</td></tr>`;
+  }
+}
+
+async function loadWorkflows() {
+  const el = $('workflow-list');
+  if (!el.children.length) el.innerHTML = '<p class="empty">Loading…</p>';
+  try {
+    const list = await api('workflows');
+    el.innerHTML = list.map((w) => {
+      const last = w.runs[0];
+      const [cls, sym] = last ? state(last.status, last.conclusion) : ['idle', '–'];
+      return `<div class="card"><div class="card-head">
+          <h2><span class="run-icon ${cls}" style="display:inline-grid;width:22px;height:22px;font-size:11px;vertical-align:middle">${sym}</span> ${esc(w.name)}</h2>
+          <span class="muted small">${esc(w.path.replace('.github/workflows/', ''))}${w.state !== 'active' ? ` · <b>${esc(w.state)}</b>` : ''} ·
+          <a class="link" href="${esc(w.url)}" target="_blank" rel="noopener">GitHub ↗</a></span></div>
+        <div class="runs" data-wf="${w.id}"></div></div>`;
+    }).join('') || '<p class="empty">No workflows.</p>';
+    list.forEach((w) => runList(el.querySelector(`[data-wf="${w.id}"]`), w.runs));
+  } catch (e) {
+    el.innerHTML = `<p class="empty">Could not load workflows: ${esc(e.message)}</p>`;
   }
 }
 

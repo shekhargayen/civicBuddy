@@ -39,6 +39,7 @@
         <a href="#map" data-tab="map"><span>⌖</span>Map</a>
         <a href="#photos" data-tab="photos"><span>▦</span>Photos</a>
         <a href="#users" data-tab="users"><span>☺</span>Users</a>
+        <a href="#workflows" data-tab="workflows"><span>⚙</span>Workflows</a>
         <a href="#admins" data-tab="admins"><span>⚿</span>Access</a>
       </nav>
       <div class="me">
@@ -188,6 +189,11 @@
           <div class="card-head"><h2>Users</h2></div>
           <div class="table-wrap"><table id="user-table"></table></div>
         </div>
+      </section>
+      <!-- WORKFLOWS -->
+      <section class="tab" id="tab-workflows" hidden>
+        <p class="muted small">All GitHub Actions workflows of CivicBuddy with their latest runs. Tap a run to see its steps.</p>
+        <div id="workflow-list"></div>
       </section>
       <!-- ADMINS -->
       <section class="tab" id="tab-admins" hidden>

@@ -122,6 +122,18 @@ async function overview(admin: any) {
   };
 }
 
+// Every GitHub Actions workflow in the repository with its latest runs.
+async function workflows() {
+  const list = await gh("/actions/workflows?per_page=100");
+  return Promise.all((list?.workflows ?? []).map(async (w: any) => {
+    const runs = await gh(`/actions/workflows/${w.id}/runs?per_page=8`);
+    return {
+      id: w.id, name: w.name, path: w.path, state: w.state, url: w.html_url,
+      runs: (runs?.workflow_runs ?? []).map(runView),
+    };
+  }));
+}
+
 async function runJobs(runId: number) {
   const jobs = await gh(`/actions/runs/${runId}/jobs`);
   return (jobs?.jobs ?? []).map((j: any) => ({
@@ -341,6 +353,7 @@ Deno.serve(async (req) => {
     switch (action) {
       case "overview": return json({ role, ...(await overview(admin)) });
       case "runJobs": return json(await runJobs(Number(p.runId)));
+      case "workflows": return json(await workflows());
       case "runBackup": return json(await runBackup(p.mode, !!p.dryRun));
       case "setFreeSpace": return json(await setFreeSpace(!!p.on));
       case "release": return json(await release(String(p.version ?? ""), user.email));
