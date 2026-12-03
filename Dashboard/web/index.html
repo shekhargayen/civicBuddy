@@ -63,6 +63,11 @@
 
       <!-- OVERVIEW -->
       <section class="tab" id="tab-overview">
+        <div class="card live-card" id="live-card" hidden>
+          <div class="card-head"><h2><i class="dot warn pulse"></i> Live jobs</h2><span class="pill warn" id="live-count"></span></div>
+          <div id="live-runs" class="runs"></div>
+          <p class="muted small">Refreshes every 10 seconds while a backup, storage check or release build runs.</p>
+        </div>
         <div class="grid kpis" id="kpis"></div>
         <div class="grid two">
           <div class="card">
@@ -132,7 +137,7 @@
           <div class="card">
             <div class="card-head"><h2>Free space automatically</h2>
               <label class="switch"><input type="checkbox" id="free-space"><span></span></label></div>
-            <p class="muted small">Above 90% storage: after a verified backup, replace old photos (never the last 30 days) with ~50 KB previews until below 70%. Originals stay in Google Drive.</p>
+            <p class="muted small">Above 90% storage: after a verified backup, replace old photos (never the last 7 days) with ~50 KB previews until below 70%. Originals stay in Google Drive.</p>
           </div>
         </div>
         <div class="card">

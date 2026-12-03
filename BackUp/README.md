@@ -62,7 +62,7 @@ at most.
 ### Step 7: free space (only above 90%)
 
 - Works through the **oldest surveys first**.
-- **Never touches surveys from the last 30 days.**
+- **Never touches surveys from the last 7 days.**
 - For each full-size photo:
   1. Is its original confirmed in Drive (same size)? If not, the photo is **skipped**.
   2. If yes, the photo in Supabase is replaced by a **~50 KB preview with the same file name**. The preview is made from the Drive copy, so freeing space doesn't use Supabase's free download allowance.
@@ -94,7 +94,7 @@ at most.
 |---|---|
 | **Backup first, always** | Space is only freed after a **successful, verified** backup in the same run. |
 | **Per-photo check** | A photo is replaced only if its exact original (same size) is in Drive; otherwise it's skipped. |
-| **Recent work protected** | Surveys from the last 30 days are never touched. |
+| **Recent work protected** | Surveys from the last 7 days are never touched. |
 | **App keeps working** | A preview keeps the same file name, so the app, map and website still show a (smaller) photo. Survey answers and GPS are never changed. |
 | **Nothing deleted in Drive** | Full-size originals in Drive are kept forever. |
 | **Read-only, except previews** | The only thing the job ever changes in Supabase is replacing an old photo with its preview. |
@@ -108,7 +108,7 @@ at most.
 | **Backup failed / Drive full / Drive access revoked** | Nothing is freed; email sent. Supabase data unchanged. |
 | **Crash halfway** | Each photo is replaced in one step, so no photo is ever half-written. The next run continues; photos already replaced by previews are skipped. |
 | **A photo was uploaded after the backup** | It isn't in Drive yet, so it's skipped by the cleanup and backed up next run. |
-| **App uploads during the cleanup** | No conflict: only surveys older than 30 days are cleaned. |
+| **App uploads during the cleanup** | No conflict: only surveys older than 7 days are cleaned. |
 | **Storage hits 100% before a check** | The app offers **"Save to queue"**; the survey uploads once space is freed. |
 | **Website download of an old survey** | Its photos are the smaller previews; the originals are in Google Drive. |
 | **Upgrading Supabase later** | A restore script copies the full originals from Drive back to Supabase. |

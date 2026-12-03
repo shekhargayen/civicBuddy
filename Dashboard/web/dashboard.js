@@ -175,6 +175,15 @@ function renderOverview() {
   if (lastBackup) $('updated').textContent += ` · last full backup ${ago(lastBackup.run_at)}`;
 }
 
+function renderLive() {
+  const live = [...data.backupWorkflow, ...data.releaseWorkflow].filter((r) => r.status !== 'completed');
+  $('live-card').hidden = !live.length;
+  if (!live.length) return;
+  $('live-count').textContent = `${live.length} running`;
+  runList($('live-runs'), live);
+  $('live-runs').querySelectorAll('.run').forEach((run) => toggleSteps(run));
+}
+
 function runList(el, runs) {
   el.innerHTML = runs.length ? runs.map((r) => {
     const [cls, sym] = state(r.status, r.conclusion);
@@ -303,13 +312,13 @@ async function load() {
   $('updated').textContent = 'Loading…';
   try {
     data = await api('overview');
-    if (role !== 'viewer') { renderOverview(); renderBackups(); }
+    if (role !== 'viewer') { renderOverview(); renderBackups(); renderLive(); }
     renderReleases();
     $('updated').textContent = `Updated ${new Date().toLocaleTimeString()}` + $('updated').textContent.replace(/^Loading…/, '');
     // Refresh while something is running.
     clearTimeout(pollTimer);
     const running = [...data.backupWorkflow, ...data.releaseWorkflow].some((r) => r.status !== 'completed');
-    if (running) pollTimer = setTimeout(load, 15000);
+    if (running) pollTimer = setTimeout(load, 10000);
   } catch (e) {
     $('updated').textContent = `Could not load: ${e.message}`;
   } finally {
@@ -369,11 +378,20 @@ $('theme').addEventListener('click', () => {
 });
 
 $('sign-in').addEventListener('click', () => client.auth.signInWithOAuth({
-  provider: 'google', options: { redirectTo: `${location.origin}${location.pathname}` },
+  provider: 'google',
+  options: { redirectTo: `${location.origin}${location.pathname}`, queryParams: { prompt: 'select_account' } },
 }));
-const signOut = async () => { await client.auth.signOut(); location.hash = ''; location.reload(); };
+const signOut = async () => { await client.auth.signOut({ scope: 'local' }); location.hash = ''; location.reload(); };
 $('sign-out').addEventListener('click', signOut);
-$('gate-sign-out').addEventListener('click', signOut);
+// Sign out, then straight back to Google's account chooser.
+$('gate-sign-out').addEventListener('click', async () => {
+  try { await client.auth.signOut({ scope: 'local' }); } catch { /* ignore */ }
+  started = false;
+  client.auth.signInWithOAuth({
+    provider: 'google',
+    options: { redirectTo: `${location.origin}${location.pathname}`, queryParams: { prompt: 'select_account' } },
+  });
+});
 
 let started = false;
 async function start(session) {
@@ -402,9 +420,10 @@ async function start(session) {
   $('release-admin-only').closest('.card').hidden = role === 'viewer';
   $('me-email').textContent = `${u.email || ''}${role === 'viewer' ? ' · viewer' : role === 'owner' ? ' · owner' : ''}`;
   $('gate').hidden = true; $('shell').hidden = false;
-  if (role !== 'viewer') { renderOverview(); renderBackups(); }
+  if (role !== 'viewer') { renderOverview(); renderBackups(); renderLive(); }
   renderReleases();
   $('updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
+  if ([...data.backupWorkflow, ...data.releaseWorkflow].some((r) => r.status !== 'completed')) pollTimer = setTimeout(load, 10000);
   showTab(location.hash.slice(1));
 }
 
@@ -465,15 +484,13 @@ async function loadMap() {
         const m = L.circleMarker([p.latitude, p.longitude], {
           radius: 8, color: '#fff', weight: 2, fillColor: cleanColor(c), fillOpacity: 0.95,
         }).addTo(map);
-        const photo = (p.photos || [])[0]?.storage_path;
+        const items = pointItems(s, p);
         m.bindPopup(`<b>${esc(s.survey_id)} · Point ${esc(p.point_number)}</b><br>${esc(p.area || 'Unknown Area')}<br>
           ${when(p.captured_at)}${p.accuracy_m != null ? ` · ±${Math.round(p.accuracy_m)} m` : ''}<br>
-          Cleanliness: ${esc(c || 'not rated')} · ${(p.photos || []).length} photos${photo ? '<div class="ph-slot">Loading photo…</div>' : ''}`);
-        if (photo) m.on('popupopen', async (e) => {
-          const [url] = await signedUrls([photo]);
-          const slot = e.popup.getElement()?.querySelector('.ph-slot');
-          if (slot && url) slot.outerHTML = `<img src="${url}" alt="">`;
-        });
+          Cleanliness: ${esc(c || 'not rated')} · ${(p.photos || []).length} photos${(p.landmarks || []).length ? ` · ${p.landmarks.length} landmarks` : ''}
+          ${items.length ? `<div class="pop-gal"><div class="ph-slot">Loading photo…</div>
+            <div class="pop-nav"><button type="button" class="pop-prev">‹</button><span class="pop-count"></span><button type="button" class="pop-next">›</button></div></div>` : ''}`);
+        if (items.length) m.on('popupopen', (e) => popupGallery(e.popup.getElement(), items));
         bounds.push([p.latitude, p.longitude]);
         count++;
       }
@@ -486,28 +503,52 @@ async function loadMap() {
   }
 }
 
+// All photos + landmark photos of one survey point, in a common shape.
+function pointItems(s, p) {
+  const out = [];
+  const add = (x, kind, n) => x?.storage_path && out.push({
+    path: x.storage_path, kind, survey: s.survey_id, point: p.point_number, n,
+    area: p.area || '', date: p.captured_at,
+    clean: x.cleanliness || null,
+    caption: kind === 'landmark'
+      ? [x.name, x.type, x.cleanliness, (x.garbage_types || []).join(', ')].filter(Boolean).join(' · ')
+      : [x.cleanliness, (x.garbage_types || []).join(', ')].filter(Boolean).join(' · '),
+  });
+  (p.photos || []).forEach((x, i) => add(x, 'photo', x.photo_number ?? i + 1));
+  (p.landmarks || []).forEach((x, i) => add(x, 'landmark', x.landmark_number ?? i + 1));
+  return out;
+}
+const itemLabel = (x) => `${x.kind === 'landmark' ? 'Landmark' : 'Photo'} ${x.n}`;
+
+// Map popup: step through every photo of the point; tap to enlarge.
+function popupGallery(el, items) {
+  if (!el) return;
+  let i = 0;
+  const show = async () => {
+    const x = items[i];
+    el.querySelector('.pop-count').textContent = `${i + 1} / ${items.length} · ${itemLabel(x)}`;
+    el.querySelector('.pop-prev').disabled = i === 0;
+    el.querySelector('.pop-next').disabled = i === items.length - 1;
+    const [url] = await signedUrls([x.path]);
+    const slot = el.querySelector('.ph-slot, .pop-img');
+    if (slot && url) slot.outerHTML = `<img class="pop-img" src="${url}" alt="" title="Tap to enlarge">`;
+    el.querySelector('.pop-img')?.addEventListener('click', () => openLightbox(i, items));
+  };
+  el.querySelector('.pop-prev').onclick = (e) => { e.stopPropagation(); if (i > 0) { i--; show(); } };
+  el.querySelector('.pop-next').onclick = (e) => { e.stopPropagation(); if (i < items.length - 1) { i++; show(); } };
+  show();
+}
+
 let photoItems = [];
-let photoShown = 0;
 let photoFiltered = [];
+let photoObserver = null;
 async function loadPhotos() {
   if (photoItems.length) return;
   $('photo-grid').innerHTML = '<p class="empty">Loading…</p>';
   try {
     const rows = await loadMapRows();
-    for (const s of rows) {
-      for (const p of s.survey_data?.points || []) {
-        const add = (x, kind, n) => x?.storage_path && photoItems.push({
-          path: x.storage_path, kind, survey: s.survey_id, point: p.point_number, n,
-          area: p.area || '', date: p.captured_at,
-          clean: x.cleanliness || null,
-          caption: kind === 'landmark'
-            ? [x.name, x.type, x.cleanliness, (x.garbage_types || []).join(', ')].filter(Boolean).join(' · ')
-            : [x.cleanliness, (x.garbage_types || []).join(', ')].filter(Boolean).join(' · '),
-        });
-        (p.photos || []).forEach((x, i) => add(x, 'photo', x.photo_number ?? i + 1));
-        (p.landmarks || []).forEach((x, i) => add(x, 'landmark', x.landmark_number ?? i + 1));
-      }
-    }
+    for (const s of rows) for (const p of s.survey_data?.points || []) photoItems.push(...pointItems(s, p));
+    photoItems.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
     $('photo-survey').innerHTML = '<option value="">All surveys</option>' +
       [...new Set(photoItems.map((x) => x.survey))].map((id) => `<option>${esc(id)}</option>`).join('');
     filterPhotos();
@@ -516,48 +557,72 @@ async function loadPhotos() {
   }
 }
 
+const dayKey = (d) => { if (!d) return 'unknown'; const t = new Date(d); return isNaN(t) ? 'unknown' : t.toLocaleDateString('en-CA'); };
+function dayLabel(key) {
+  if (key === 'unknown') return 'Date unknown';
+  const today = new Date().toLocaleDateString('en-CA');
+  const y = new Date(Date.now() - 864e5).toLocaleDateString('en-CA');
+  if (key === today) return 'Today';
+  if (key === y) return 'Yesterday';
+  return new Date(`${key}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+// Photos grouped by day (newest first); each day's photos load only when it scrolls into view.
 function filterPhotos() {
   const sv = $('photo-survey').value, kind = $('photo-kind').value, clean = $('photo-clean').value;
   photoFiltered = photoItems.filter((x) => (!sv || x.survey === sv) && (!kind || x.kind === kind) &&
     (!clean || (clean === 'none' ? !x.clean : x.clean === clean)));
-  photoShown = 0;
-  $('photo-grid').innerHTML = '';
   $('photo-title').textContent = `Photos · ${photoFiltered.length}`;
-  showMorePhotos();
+  $('photo-more').hidden = true;
+  photoObserver?.disconnect();
+  if (!photoFiltered.length) { $('photo-grid').innerHTML = '<p class="empty">No photos match.</p>'; return; }
+  const groups = [];
+  photoFiltered.forEach((x, i) => {
+    const k = dayKey(x.date);
+    if (!groups.length || groups[groups.length - 1].key !== k) groups.push({ key: k, from: i, to: i });
+    groups[groups.length - 1].to = i;
+  });
+  $('photo-grid').innerHTML = groups.map((g) => `<section class="ph-day" data-from="${g.from}" data-to="${g.to}">
+      <h3>${esc(dayLabel(g.key))} <small class="muted">${g.to - g.from + 1} photos</small></h3>
+      <div class="photo-grid-day" style="min-height:${Math.ceil((g.to - g.from + 1) / 5) * 180}px"></div></section>`).join('');
+  photoObserver = new IntersectionObserver((entries) => entries.forEach((en) => {
+    if (!en.isIntersecting) return;
+    photoObserver.unobserve(en.target);
+    renderDay(en.target);
+  }), { rootMargin: '400px 0px' });
+  $('photo-grid').querySelectorAll('.ph-day').forEach((d) => photoObserver.observe(d));
 }
 
-async function showMorePhotos() {
-  const batch = photoFiltered.slice(photoShown, photoShown + 60);
-  const start = photoShown;
-  photoShown += batch.length;
-  $('photo-more').hidden = photoShown >= photoFiltered.length;
-  if (!batch.length) {
-    if (!start) $('photo-grid').innerHTML = '<p class="empty">No photos match.</p>';
-    return;
-  }
-  const urls = await signedUrls(batch.map((x) => x.path));
-  $('photo-grid').insertAdjacentHTML('beforeend', batch.map((x, i) => `
-    <figure class="ph" data-i="${start + i}"><img loading="lazy" src="${urls[i] || ''}" alt="">
-      <figcaption><b>${esc(x.survey.slice(-6))} · P${esc(x.point)} · ${x.kind === 'landmark' ? 'Landmark' : 'Photo'} ${x.n}</b>
+async function renderDay(sec) {
+  const from = Number(sec.dataset.from), to = Number(sec.dataset.to);
+  const list = photoFiltered.slice(from, to + 1);
+  const grid = sec.querySelector('.photo-grid-day');
+  const urls = await signedUrls(list.map((x) => x.path));
+  grid.style.minHeight = '';
+  grid.innerHTML = list.map((x, i) => `
+    <figure class="ph" data-i="${from + i}"><img loading="lazy" src="${urls[i] || ''}" alt="">
+      <figcaption><b>${esc(x.survey.slice(-6))} · P${esc(x.point)} · ${itemLabel(x)}</b>
       ${esc(x.area)}${x.caption ? `<br><span class="tag" style="background:${cleanColor(x.clean)}22;color:${cleanColor(x.clean)}">${esc(x.caption)}</span>` : ''}
-      </figcaption></figure>`).join(''));
+      </figcaption></figure>`).join('');
 }
 
 let lbIndex = 0;
-async function openLightbox(i) {
-  lbIndex = Math.max(0, Math.min(i, photoFiltered.length - 1));
-  const x = photoFiltered[lbIndex];
+let lbList = [];
+async function openLightbox(i, list = lbList) {
+  lbList = list;
+  if (!lbList.length) return;
+  lbIndex = Math.max(0, Math.min(i, lbList.length - 1));
+  const x = lbList[lbIndex];
   const [url] = await signedUrls([x.path]);
   $('lb-img').src = url || '';
-  $('lb-cap').textContent = `${x.survey} · Point ${x.point} · ${x.kind === 'landmark' ? 'Landmark' : 'Photo'} ${x.n} · ${x.area} · ${when(x.date)}${x.caption ? ` · ${x.caption}` : ''}`;
+  $('lb-cap').textContent = `${lbIndex + 1} / ${lbList.length} · ${x.survey} · Point ${x.point} · ${itemLabel(x)} · ${x.area} · ${when(x.date)}${x.caption ? ` · ${x.caption}` : ''}`;
   $('lightbox').hidden = false;
 }
 
 $('photo-grid').addEventListener('click', (e) => {
   const f = e.target.closest('.ph');
-  if (f) openLightbox(Number(f.dataset.i));
+  if (f) openLightbox(Number(f.dataset.i), photoFiltered);
 });
-$('photo-more').addEventListener('click', showMorePhotos);
 ['photo-survey', 'photo-kind', 'photo-clean'].forEach((id) => $(id).addEventListener('change', filterPhotos));
 $('lb-close').addEventListener('click', () => { $('lightbox').hidden = true; });
 $('lb-prev').addEventListener('click', () => openLightbox(lbIndex - 1));

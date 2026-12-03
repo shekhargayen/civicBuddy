@@ -216,3 +216,18 @@ select { font: inherit; color: var(--ink); background: var(--surface-2); border:
 
 a.btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
 .gate-card a.btn { width: 100%; margin-top: 8px; }
+
+/* Live jobs */
+.live-card { border: 1px solid var(--warn); margin-bottom: 16px; }
+.live-card h2 { display: flex; align-items: center; gap: 8px; }
+/* Photos by day */
+.ph-day { margin-bottom: 20px; }
+.ph-day h3 { font-size: 15px; margin: 4px 0 10px; position: sticky; top: 0; background: var(--surface); padding: 6px 0; z-index: 1; }
+.photo-grid-day { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+#photo-grid.photo-grid { display: block; }
+/* Map popup gallery */
+.pop-gal img.pop-img { display: block; width: 220px; max-width: 100%; height: 160px; object-fit: cover; border-radius: 8px; margin-top: 8px; cursor: zoom-in; }
+.pop-nav { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 6px; }
+.pop-nav button { border: 0; border-radius: 6px; width: 30px; height: 26px; font-size: 18px; cursor: pointer; background: #256D3F; color: #fff; }
+.pop-nav button:disabled { opacity: .35; cursor: default; }
+.pop-count { font-size: 12px; }
