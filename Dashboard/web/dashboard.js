@@ -308,25 +308,166 @@ async function loadUsers() {
   }
 }
 
+// ------------------------------------------------------------ workflows
+
+let wfList = [];
+let wfTimer = null;
+const wfSelected = {};   // workflow id -> selected run id
+const wfJobs = {};       // run id -> jobs (cache)
+
+// Share of finished steps (finished jobs count fully).
+function progressOf(run, jobs) {
+  if (!run) return null;
+  if (run.status === 'completed') return 100;
+  const steps = (jobs || []).flatMap((j) => j.steps || []);
+  if (!steps.length) return run.status === 'queued' ? 0 : 5;
+  return Math.min(99, Math.round(steps.filter((x) => x.status === 'completed').length / steps.length * 100));
+}
+
+function progressBar(run, jobs) {
+  const pct = progressOf(run, jobs);
+  if (pct == null) return '';
+  const [cls] = state(run.status, run.conclusion);
+  const current = (jobs || []).flatMap((j) => j.steps || []).find((x) => x.status === 'in_progress');
+  const label = run.status === 'completed'
+    ? `${run.conclusion || 'done'} · ${ago(run.updated_at)}`
+    : run.status === 'queued' ? 'Queued…' : `Running${current ? ` · ${current.name}` : ''}`;
+  return `<div class="wf-progress"><div class="wf-bar ${cls}${run.status !== 'completed' ? ' live' : ''}"><i style="width:${pct}%"></i></div>
+    <b>${pct}%</b></div><div class="muted small">${esc(label)}</div>`;
+}
+
+// Job graph: jobs in columns by dependency level, arrows between dependents.
+function jobGraph(w, jobs) {
+  const graph = w.graph.length ? w.graph : (jobs || []).map((j) => ({ key: j.name, name: j.name, needs: [] }));
+  if (!graph.length) return '<p class="empty">No jobs.</p>';
+  const level = {};
+  const lv = (k, seen = new Set()) => {
+    if (level[k] != null) return level[k];
+    if (seen.has(k)) return 0; seen.add(k);
+    const g = graph.find((x) => x.key === k);
+    return (level[k] = g && g.needs.length ? Math.max(...g.needs.map((n) => lv(n, seen))) + 1 : 0);
+  };
+  graph.forEach((g) => lv(g.key));
+  const cols = [];
+  graph.forEach((g) => (cols[level[g.key]] ||= []).push(g));
+  const find = (g) => (jobs || []).find((j) => j.name === g.name || j.name === g.key || j.name.startsWith(`${g.name} `));
+  return `<div class="wf-graph">${cols.map((col, ci) => `${ci ? '<div class="wf-arrow">→</div>' : ''}<div class="wf-col">${col.map((g) => {
+    const j = find(g);
+    const [cls, sym] = j ? state(j.status, j.conclusion) : ['idle', '○'];
+    return `<button type="button" class="wf-node ${cls}" data-job="${esc(j?.name || '')}">
+      <span class="run-icon ${cls}">${sym}</span><span><b>${esc(g.name)}</b>
+      <small>${j ? (duration(j.started_at, j.completed_at || (j.status !== 'completed' ? new Date().toISOString() : null)) || esc(j.status)) : 'not run'}</small>
+      ${g.needs.length ? `<small>needs ${esc(g.needs.join(', '))}</small>` : ''}</span></button>`;
+  }).join('')}</div>`).join('')}</div>`;
+}
+
+function jobSteps(j) {
+  if (!j) return '';
+  return `<div class="wf-steps"><div class="wf-steps-head"><b>${esc(j.name)}</b>
+      <a class="link" href="${esc(j.url)}" target="_blank" rel="noopener">Logs on GitHub ↗</a></div>
+    ${(j.steps || []).map((x) => {
+      const [cls, sym] = state(x.status, x.conclusion);
+      return `<div class="step"><span class="run-icon ${cls}" style="width:18px;height:18px;font-size:10px">${sym}</span>
+        <span>${esc(x.name)}</span><em>${duration(x.started_at, x.completed_at)}</em></div>`;
+    }).join('') || '<div class="step muted">No steps yet.</div>'}</div>`;
+}
+
+async function renderWorkflow(card, w) {
+  const runId = wfSelected[w.id] ?? w.runs[0]?.id;
+  const run = w.runs.find((r) => r.id === runId);
+  let jobs = runId === w.runs[0]?.id ? w.latestJobs : wfJobs[runId];
+  if (run && !jobs) { try { jobs = wfJobs[runId] = await api('runJobs', { runId }); } catch { jobs = []; } }
+  const openJob = card.dataset.job;
+  card.querySelector('.wf-body').innerHTML = run
+    ? `<div class="wf-run-title"><b>${esc(run.title || run.name)}</b> <span class="muted small">· ${esc(run.event === 'schedule' ? 'scheduled' : run.event)} · ${when(run.created_at)}
+        · <a class="link" href="${esc(run.url)}" target="_blank" rel="noopener">GitHub ↗</a></span></div>
+       ${progressBar(run, jobs)}${jobGraph(w, jobs)}${jobSteps((jobs || []).find((j) => j.name === openJob))}`
+    : '<p class="empty">No runs yet.</p>';
+  card.querySelectorAll('.wf-node').forEach((n) => n.addEventListener('click', () => {
+    card.dataset.job = card.dataset.job === n.dataset.job ? '' : n.dataset.job;
+    renderWorkflow(card, w);
+  }));
+  card.querySelectorAll('.wf-runs .wf-run').forEach((r) => r.classList.toggle('active', Number(r.dataset.run) === runId));
+}
+
 async function loadWorkflows() {
   const el = $('workflow-list');
+  clearTimeout(wfTimer);
   if (!el.children.length) el.innerHTML = '<p class="empty">Loading…</p>';
   try {
-    const list = await api('workflows');
-    el.innerHTML = list.map((w) => {
+    wfList = await api('workflows');
+    el.innerHTML = wfList.map((w) => {
       const last = w.runs[0];
       const [cls, sym] = last ? state(last.status, last.conclusion) : ['idle', '–'];
-      return `<div class="card"><div class="card-head">
-          <h2><span class="run-icon ${cls}" style="display:inline-grid;width:22px;height:22px;font-size:11px;vertical-align:middle">${sym}</span> ${esc(w.name)}</h2>
-          <span class="muted small">${esc(w.path.replace('.github/workflows/', ''))}${w.state !== 'active' ? ` · <b>${esc(w.state)}</b>` : ''} ·
-          <a class="link" href="${esc(w.url)}" target="_blank" rel="noopener">GitHub ↗</a></span></div>
-        <div class="runs" data-wf="${w.id}"></div></div>`;
+      const canRun = w.dispatch || w.path.endsWith('dart.yml');
+      return `<div class="card wf-card" data-wf="${w.id}"><div class="card-head">
+          <h2><span class="run-icon ${cls}" style="display:inline-grid;width:22px;height:22px;font-size:11px;vertical-align:middle">${sym}</span> ${esc(w.name)}
+            <small class="muted">${esc(w.path.replace('.github/workflows/', ''))}${w.state !== 'active' ? ` · ${esc(w.state)}` : ''}</small></h2>
+          ${canRun ? `<button class="btn primary wf-run-btn" type="button">▶ Run workflow</button>` : ''}</div>
+        <div class="wf-body"></div>
+        <details class="wf-runs"><summary>Recent runs (${w.runs.length})</summary>
+          ${w.runs.map((r) => { const [c, sy] = state(r.status, r.conclusion); return `<button type="button" class="wf-run" data-run="${r.id}">
+            <span class="run-icon ${c}" style="width:18px;height:18px;font-size:10px">${sy}</span>
+            <span>${esc(r.title || r.name)}</span><em>${ago(r.created_at)}</em></button>`; }).join('')}
+        </details></div>`;
     }).join('') || '<p class="empty">No workflows.</p>';
-    list.forEach((w) => runList(el.querySelector(`[data-wf="${w.id}"]`), w.runs));
+    wfList.forEach((w) => {
+      const card = el.querySelector(`[data-wf="${w.id}"]`);
+      renderWorkflow(card, w);
+      card.querySelector('.wf-run-btn')?.addEventListener('click', () => openRunDialog(w));
+      card.querySelectorAll('.wf-run').forEach((r) => r.addEventListener('click', () => {
+        wfSelected[w.id] = Number(r.dataset.run); card.dataset.job = ''; renderWorkflow(card, w);
+      }));
+    });
+    if (wfList.some((w) => w.runs[0] && w.runs[0].status !== 'completed') && !$('tab-workflows').hidden) {
+      wfTimer = setTimeout(loadWorkflows, 8000);
+    }
   } catch (e) {
     el.innerHTML = `<p class="empty">Could not load workflows: ${esc(e.message)}</p>`;
   }
 }
+
+// "Run workflow" window, like GitHub's.
+function openRunDialog(w) {
+  const isRelease = w.path.endsWith('dart.yml') && !w.dispatch;
+  const inputs = w.dispatch?.inputs || [];
+  const latest = data?.releases?.[0]?.tag?.replace(/^v/, '').split('.').map(Number);
+  $('rd-title').textContent = `Run ${w.name}`;
+  $('rd-fields').innerHTML = `<label>Use workflow from <span class="rd-branch">⎇ main</span></label>` + (isRelease
+    ? `<label>New version <input name="version" required pattern="\\d+\\.\\d+\\.\\d+" placeholder="${latest ? `${latest[0]}.${latest[1]}.${latest[2] + 1}` : '1.0.0'}"></label>
+       <p class="muted small">Bumps the version on main; GitHub then builds, signs and publishes the APK.</p>`
+    : inputs.map((i) => i.type === 'boolean'
+      ? `<label class="rd-check"><input type="checkbox" name="${esc(i.name)}" ${i.default === 'true' ? 'checked' : ''}> ${esc(i.description || i.name)}</label>`
+      : i.options
+        ? `<label>${esc(i.description || i.name)}<select name="${esc(i.name)}">${i.options.map((o) => `<option ${o === i.default ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`
+        : `<label>${esc(i.description || i.name)}<input name="${esc(i.name)}" value="${esc(i.default || '')}"></label>`).join('')
+      || '<p class="muted small">This workflow has no options.</p>');
+  const dlg = $('run-dialog');
+  dlg.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $('rd-run'); btn.disabled = true;
+    try {
+      if (isRelease) {
+        const version = dlg.querySelector('[name=version]').value.trim();
+        if (!confirm(`Release CivicBuddy v${version}? GitHub will build and publish it to all users.`)) return;
+        await api('release', { version });
+      } else {
+        const values = {};
+        inputs.forEach((i) => {
+          const f = dlg.querySelector(`[name="${i.name}"]`);
+          values[i.name] = i.type === 'boolean' ? String(f.checked) : f.value;
+        });
+        await api('dispatch', { workflowId: w.id, inputs: values });
+      }
+      dlg.close();
+      toast(`${w.name} started. It appears here in a few seconds.`);
+      setTimeout(() => { loadWorkflows(); load(); }, 5000);
+    } catch (err) { toast(err.message, 6000); }
+    finally { btn.disabled = false; }
+  };
+  dlg.showModal();
+}
+$('rd-cancel').addEventListener('click', () => $('run-dialog').close());
 
 async function load() {
   $('refresh').disabled = true;
@@ -353,19 +494,20 @@ async function load() {
 $('refresh').addEventListener('click', load);
 $('survey-search').addEventListener('input', renderSurveys);
 
-document.querySelectorAll('[data-run]').forEach((b) => {
-  if (b.closest('.runs')) return;
-  b.addEventListener('click', async () => {
-    const mode = b.dataset.run;
-    const dry = b.dataset.dry === '1';
-    b.disabled = true;
-    try {
-      await api('runBackup', { mode, dryRun: dry });
-      toast(`${dry ? 'Dry run' : mode === 'weekly' ? 'Full backup' : 'Storage check'} started. It appears below in a few seconds.`);
-      setTimeout(load, 6000);
-    } catch (e) { toast(e.message); }
-    finally { b.disabled = false; }
-  });
+$('backup-start').addEventListener('click', async () => {
+  const pick = document.querySelector('input[name="backup-kind"]:checked');
+  if (!pick) { toast('Choose what to run first.'); return; }
+  const [mode, dry] = pick.value.split(':');
+  const label = dry ? 'Dry run' : mode === 'weekly' ? 'Full backup' : 'Storage check';
+  const b = $('backup-start');
+  b.disabled = true;
+  try {
+    await api('runBackup', { mode, dryRun: !!dry });
+    toast(`${label} started. Follow it in Live jobs.`);
+    pick.checked = false;
+    setTimeout(load, 6000);
+  } catch (e) { toast(e.message); }
+  finally { b.disabled = false; }
 });
 
 $('free-space').addEventListener('change', async (e) => {

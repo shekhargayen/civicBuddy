@@ -122,16 +122,76 @@ async function overview(admin: any) {
   };
 }
 
-// Every GitHub Actions workflow in the repository with its latest runs.
+// Reads a workflow file: its jobs (with "needs" for the graph) and, when it
+// can be started by hand, its workflow_dispatch inputs.
+function parseWorkflow(text: string) {
+  const lines = text.split("\n");
+  const jobs: { key: string; name: string; needs: string[] }[] = [];
+  let inJobs = false, job: any = null;
+  let dispatch: any = null, inDispatch = false, inInputs = false, input: any = null;
+  const val = (l: string) => l.slice(l.indexOf(":") + 1).trim().replace(/^["']|["']$/g, "");
+  for (const l of lines) {
+    if (/^\S/.test(l)) { inJobs = /^jobs:/.test(l); inDispatch = inInputs = false; }
+    // on: ... workflow_dispatch:
+    if (/^\s{2}workflow_dispatch:/.test(l)) { dispatch = { inputs: [] }; inDispatch = true; inInputs = false; continue; }
+    if (inDispatch) {
+      if (/^\s{2}\S/.test(l)) { inDispatch = false; }
+      else if (/^\s{4}inputs:/.test(l)) { inInputs = true; continue; }
+      else if (inInputs && /^\s{6}[\w-]+:\s*$/.test(l)) { input = { name: l.trim().slice(0, -1), type: "string" }; dispatch.inputs.push(input); continue; }
+      else if (inInputs && input && /^\s{8}\w+:/.test(l)) {
+        const k = l.trim().split(":")[0], v = val(l);
+        if (k === "options") input.options = v.replace(/^\[|\]$/g, "").split(",").map((x) => x.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+        else input[k] = v;
+        continue;
+      }
+    }
+    if (inJobs) {
+      const m = l.match(/^\s{2}([\w-]+):\s*$/);
+      if (m) { job = { key: m[1], name: m[1], needs: [] }; jobs.push(job); continue; }
+      if (job && /^\s{4}name:/.test(l)) job.name = val(l);
+      if (job && /^\s{4}needs:/.test(l)) job.needs = val(l).replace(/^\[|\]$/g, "").split(",").map((x) => x.trim()).filter(Boolean);
+    }
+  }
+  return { jobs, dispatch };
+}
+
+// Every GitHub Actions workflow in the repository with its latest runs,
+// job graph, run inputs and the progress of the newest run.
 async function workflows() {
   const list = await gh("/actions/workflows?per_page=100");
   return Promise.all((list?.workflows ?? []).map(async (w: any) => {
-    const runs = await gh(`/actions/workflows/${w.id}/runs?per_page=8`);
+    const [runs, file] = await Promise.all([
+      gh(`/actions/workflows/${w.id}/runs?per_page=8`),
+      gh(`/contents/${w.path}?ref=main`).catch(() => null),
+    ]);
+    let parsed = { jobs: [] as any[], dispatch: null as any };
+    try { if (file?.content) parsed = parseWorkflow(atob(file.content.replace(/\n/g, ""))); } catch { /* keep empty */ }
+    const runList = (runs?.workflow_runs ?? []).map(runView);
+    const latestJobs = runList[0] ? await runJobs(runList[0].id).catch(() => []) : [];
     return {
       id: w.id, name: w.name, path: w.path, state: w.state, url: w.html_url,
-      runs: (runs?.workflow_runs ?? []).map(runView),
+      graph: parsed.jobs, dispatch: parsed.dispatch,
+      runs: runList, latestJobs,
     };
   }));
+}
+
+// "Run workflow" from the Workflows section: only workflows that allow
+// manual runs, only their declared inputs, always on main.
+async function dispatchWorkflow(id: number, inputs: Record<string, unknown>) {
+  const w = await gh(`/actions/workflows/${id}`);
+  const file = await gh(`/contents/${w.path}?ref=main`);
+  const { dispatch } = parseWorkflow(atob(file.content.replace(/\n/g, "")));
+  if (!dispatch) throw new Error(`${w.name} cannot be started by hand`);
+  const clean: Record<string, string> = {};
+  for (const i of dispatch.inputs) {
+    if (inputs?.[i.name] === undefined) continue;
+    const v = String(inputs[i.name]);
+    if (i.options && !i.options.includes(v)) throw new Error(`Invalid value for ${i.name}`);
+    clean[i.name] = v;
+  }
+  await gh(`/actions/workflows/${id}/dispatches`, { method: "POST", body: JSON.stringify({ ref: "main", inputs: clean }) });
+  return { started: true };
 }
 
 async function runJobs(runId: number) {
@@ -354,6 +414,7 @@ Deno.serve(async (req) => {
       case "overview": return json({ role, ...(await overview(admin)) });
       case "runJobs": return json(await runJobs(Number(p.runId)));
       case "workflows": return json(await workflows());
+      case "dispatch": return json(await dispatchWorkflow(Number(p.workflowId), p.inputs ?? {}));
       case "runBackup": return json(await runBackup(p.mode, !!p.dryRun));
       case "setFreeSpace": return json(await setFreeSpace(!!p.on));
       case "release": return json(await release(String(p.version ?? ""), user.email));

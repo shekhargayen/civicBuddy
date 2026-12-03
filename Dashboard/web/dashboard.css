@@ -231,3 +231,44 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .pop-nav button { border: 0; border-radius: 6px; width: 30px; height: 26px; font-size: 18px; cursor: pointer; background: #256D3F; color: #fff; }
 .pop-nav button:disabled { opacity: .35; cursor: default; }
 .pop-count { font-size: 12px; }
+
+/* Backup: choose, then start */
+.choice-list { display: grid; gap: 8px; margin-bottom: 12px; }
+.choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
+.choice:has(input:checked) { border-color: var(--primary); background: var(--primary-soft); }
+.choice input { margin-top: 3px; accent-color: var(--primary); }
+.choice small { display: block; color: var(--muted); font-size: 12px; }
+/* Workflows */
+.wf-card .card-head h2 small { font-weight: 500; font-size: 12px; margin-left: 6px; }
+.wf-run-title { margin-bottom: 8px; }
+.wf-progress { display: flex; align-items: center; gap: 10px; }
+.wf-progress b { min-width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
+.wf-bar { flex: 1; height: 10px; border-radius: 999px; background: var(--surface-2); overflow: hidden; border: 1px solid var(--line); }
+.wf-bar i { display: block; height: 100%; border-radius: 999px; background: var(--muted); transition: width .6s; }
+.wf-bar.ok i { background: var(--ok); } .wf-bar.bad i { background: var(--bad); } .wf-bar.warn i { background: var(--warn); }
+.wf-bar.info i { background: var(--info); }
+.wf-bar.live i { background-image: linear-gradient(45deg, rgba(255,255,255,.25) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.25) 50%, rgba(255,255,255,.25) 75%, transparent 75%); background-size: 16px 16px; animation: wf-stripes 1s linear infinite; }
+@keyframes wf-stripes { to { background-position: 16px 0; } }
+.wf-graph { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 14px 4px; margin-top: 8px; background: var(--surface-2); border-radius: 12px; }
+.wf-col { display: grid; gap: 8px; }
+.wf-arrow { color: var(--muted); font-size: 20px; padding: 0 4px; }
+.wf-node { display: flex; align-items: center; gap: 10px; min-width: 170px; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; font: inherit; }
+.wf-node:hover { border-color: var(--primary); }
+.wf-node small { display: block; color: var(--muted); font-size: 11.5px; }
+.wf-steps { margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; }
+.wf-steps-head { display: flex; justify-content: space-between; padding: 4px 0 6px; }
+.wf-runs { margin-top: 10px; }
+.wf-runs summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
+.wf-run { display: flex; width: 100%; gap: 10px; align-items: center; padding: 7px 8px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.wf-run:hover, .wf-run.active { background: var(--surface-2); }
+.wf-run span:nth-child(2) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-run em { color: var(--muted); font-style: normal; font-size: 12px; }
+/* Run workflow window */
+.run-dialog { border: 1px solid var(--line); border-radius: 16px; padding: 20px; width: min(420px, calc(100vw - 32px)); background: var(--surface); color: var(--ink); }
+.run-dialog::backdrop { background: rgba(0,0,0,.5); }
+.run-dialog h2 { margin: 0 0 14px; font-size: 17px; }
+.run-dialog label { display: grid; gap: 6px; font-weight: 600; font-size: 14px; margin-bottom: 14px; }
+.run-dialog select, .run-dialog input:not([type=checkbox]) { padding: 9px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); font: inherit; }
+.run-dialog .rd-check { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.rd-branch { display: inline-block; width: fit-content; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); font-weight: 600; }
+.rd-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }

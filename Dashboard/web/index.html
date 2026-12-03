@@ -129,11 +129,12 @@
         <div class="grid two">
           <div class="card">
             <div class="card-head"><h2>Run now</h2></div>
-            <div class="btn-row">
-              <button class="btn primary" data-run="weekly">☁ Full backup</button>
-              <button class="btn ghost" data-run="check">◔ Storage check</button>
-              <button class="btn ghost" data-run="weekly" data-dry="1">◌ Dry run</button>
+            <div class="choice-list">
+              <label class="choice"><input type="radio" name="backup-kind" value="weekly"><span><b>☁ Full backup</b><small>Backs up to Google Drive; frees space if storage is above 90%.</small></span></label>
+              <label class="choice"><input type="radio" name="backup-kind" value="check"><span><b>◔ Storage check</b><small>Checks storage; starts a full backup only above 90%.</small></span></label>
+              <label class="choice"><input type="radio" name="backup-kind" value="weekly:dry"><span><b>◌ Dry run</b><small>Shows what a full backup would do; changes nothing.</small></span></label>
             </div>
+            <button class="btn primary" id="backup-start" type="button">▶ Start</button>
             <p class="muted small">Schedule: full backup every Sunday 02:00 IST · storage check every 6 hours.</p>
           </div>
           <div class="card">
@@ -192,7 +193,7 @@
       </section>
       <!-- WORKFLOWS -->
       <section class="tab" id="tab-workflows" hidden>
-        <p class="muted small">All GitHub Actions workflows of CivicBuddy with their latest runs. Tap a run to see its steps.</p>
+        <p class="muted small">Every GitHub Actions workflow of CivicBuddy. Jobs that depend on each other are connected; tap a job to see its steps, or open "Recent runs" to look at an older run.</p>
         <div id="workflow-list"></div>
       </section>
       <!-- ADMINS -->
@@ -225,6 +226,17 @@
     <figure><img id="lb-img" alt=""><figcaption id="lb-cap"></figcaption></figure>
     <button class="icon-btn lb-nav" id="lb-next" type="button">›</button>
   </div>
+
+  <dialog class="run-dialog" id="run-dialog">
+    <form method="dialog">
+      <h2 id="rd-title">Run workflow</h2>
+      <div id="rd-fields"></div>
+      <div class="rd-actions">
+        <button class="btn ghost" type="button" id="rd-cancel">Cancel</button>
+        <button class="btn primary" type="submit" id="rd-run">Run workflow</button>
+      </div>
+    </form>
+  </dialog>
 
   <div class="toast" id="toast" hidden></div>
 
