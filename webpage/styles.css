@@ -863,3 +863,8 @@ main { padding: 0 clamp(16px, 4vw, 48px); }
   .thumb { opacity: 1; }
   .bar span { width: 100%; }
 }
+
+/* Narrow phones: logo only, so the Download data / Dashboard icons fit. */
+@media (max-width: 400px) {
+  .nav .brand span { display: none; }
+}
