@@ -1,0 +1,38 @@
+-- CivicBuddy Dashboard: run once in Supabase -> SQL Editor.
+
+-- 1. One row per backup / storage-check run (written by BackUp/backup.py
+--    with the service-role key). No policies: only the service role and the
+--    dashboard's admin function can read it.
+create table if not exists public.backup_runs (
+  id bigint generated always as identity primary key,
+  run_at timestamptz not null default now(),
+  mode text,              -- weekly | check
+  trigger text,           -- weekly | storage-check
+  dry_run boolean default false,
+  status text,            -- success | warning | failed
+  message text,
+  surveys int,
+  photos int,
+  photos_copied_mb numeric,
+  storage_used_mb numeric,
+  storage_percent numeric,
+  after_freeing_mb numeric,
+  drive_folder text,
+  github_run_id text
+);
+alter table public.backup_runs enable row level security;
+
+-- 2. Storage used per bucket, for the storage gauge (service role only).
+create or replace function public.storage_usage()
+returns table (bucket text, files bigint, bytes bigint)
+language sql
+stable
+security definer
+set search_path = public, storage
+as $$
+  select bucket_id, count(*), coalesce(sum((metadata->>'size')::bigint), 0)
+  from storage.objects
+  group by bucket_id;
+$$;
+revoke all on function public.storage_usage() from public, anon, authenticated;
+grant execute on function public.storage_usage() to service_role;

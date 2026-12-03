@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CivicBuddy Dashboard</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#256D3F">
+  <link rel="icon" href="../app-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+  <!-- Sign in -->
+  <section class="gate" id="gate" hidden>
+    <div class="gate-card">
+      <img src="../app-icon.png" alt="" width="64" height="64">
+      <h1>CivicBuddy Dashboard</h1>
+      <p id="gate-text">Admins only. Sign in with your Google account.</p>
+      <button class="btn primary" id="sign-in" type="button">Sign in with Google</button>
+      <button class="btn ghost" id="gate-sign-out" type="button" hidden>Use another account</button>
+    </div>
+  </section>
+
+  <div class="shell" id="shell" hidden>
+    <aside class="side">
+      <a class="logo" href="../">
+        <img src="../app-icon.png" alt="" width="34" height="34"><span>CivicBuddy</span>
+      </a>
+      <nav>
+        <a href="#overview" data-tab="overview" class="active"><span>◎</span>Overview</a>
+        <a href="#releases" data-tab="releases"><span>⬆</span>Releases</a>
+        <a href="#backups" data-tab="backups"><span>☁</span>Backup &amp; checks</a>
+        <a href="#surveys" data-tab="surveys"><span>▤</span>Surveys</a>
+        <a href="#users" data-tab="users"><span>☺</span>Users</a>
+      </nav>
+      <div class="me">
+        <img id="me-photo" alt="" width="32" height="32" hidden>
+        <div><b id="me-name"></b><small id="me-email"></small></div>
+        <button class="icon-btn" id="sign-out" type="button" title="Sign out">⎋</button>
+      </div>
+    </aside>
+
+    <main>
+      <header class="top">
+        <div>
+          <h1 id="page-title">Overview</h1>
+          <p class="muted" id="updated">Loading…</p>
+        </div>
+        <div class="top-actions">
+          <button class="icon-btn" id="theme" type="button" title="Light / dark">◐</button>
+          <button class="btn ghost" id="refresh" type="button">↻ Refresh</button>
+        </div>
+      </header>
+
+      <!-- OVERVIEW -->
+      <section class="tab" id="tab-overview">
+        <div class="grid kpis" id="kpis"></div>
+        <div class="grid two">
+          <div class="card">
+            <div class="card-head"><h2>Supabase storage</h2><span class="pill" id="storage-pill"></span></div>
+            <div class="gauge-wrap">
+              <svg viewBox="0 0 120 120" class="gauge"><circle cx="60" cy="60" r="50" class="g-bg"/><circle cx="60" cy="60" r="50" class="g-fg" id="gauge-arc"/></svg>
+              <div class="gauge-text"><b id="gauge-pct">–</b><small id="gauge-mb"></small></div>
+            </div>
+            <div class="levels">
+              <span><i class="dot ok"></i>&lt; 80% normal</span>
+              <span><i class="dot warn"></i>80–90% warning</span>
+              <span><i class="dot bad"></i>&gt; 90% free space</span>
+            </div>
+            <div id="buckets" class="muted small"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Health</h2></div>
+            <ul class="health" id="health"></ul>
+          </div>
+        </div>
+        <div class="grid two">
+          <div class="card">
+            <div class="card-head"><h2>Latest release</h2><a class="link" href="#releases" data-tab="releases">All releases →</a></div>
+            <div id="latest-release"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Last backups</h2><a class="link" href="#backups" data-tab="backups">Details →</a></div>
+            <div id="recent-backups"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RELEASES -->
+      <section class="tab" id="tab-releases" hidden>
+        <div class="card">
+          <div class="card-head"><h2>Release a new version</h2></div>
+          <form class="inline-form" id="release-form">
+            <label>New version <input id="release-version" placeholder="1.8.28" pattern="\d+\.\d+\.\d+" required></label>
+            <button class="btn primary" type="submit">Release</button>
+          </form>
+          <p class="muted small">Bumps the version on <code>main</code>; GitHub Actions then builds, signs and publishes the APK and sends the update notification. Pull <code>main</code> on your Mac afterwards.</p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Build pipeline</h2><span class="muted small">GitHub Actions · Flutter workflow</span></div>
+          <div id="release-runs" class="runs"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Releases</h2></div>
+          <div id="release-list" class="timeline"></div>
+        </div>
+      </section>
+
+      <!-- BACKUPS -->
+      <section class="tab" id="tab-backups" hidden>
+        <div class="grid two">
+          <div class="card">
+            <div class="card-head"><h2>Run now</h2></div>
+            <div class="btn-row">
+              <button class="btn primary" data-run="weekly">☁ Full backup</button>
+              <button class="btn ghost" data-run="check">◔ Storage check</button>
+              <button class="btn ghost" data-run="weekly" data-dry="1">◌ Dry run</button>
+            </div>
+            <p class="muted small">Schedule: full backup every Sunday 02:00 IST · storage check every 6 hours.</p>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Free space automatically</h2>
+              <label class="switch"><input type="checkbox" id="free-space"><span></span></label></div>
+            <p class="muted small">Above 90% storage: after a verified backup, replace old photos (never the last 30 days) with ~50 KB previews until below 70%. Originals stay in Google Drive.</p>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Workflow runs</h2><span class="muted small">tap a run to see its steps</span></div>
+          <div id="backup-runs" class="runs"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Google Drive backups</h2><span class="muted small">reported by each run</span></div>
+          <div class="table-wrap"><table id="drive-table"></table></div>
+        </div>
+      </section>
+
+      <!-- SURVEYS -->
+      <section class="tab" id="tab-surveys" hidden>
+        <div class="card">
+          <div class="card-head"><h2>All surveys</h2><input class="search" id="survey-search" placeholder="Search ID, email, area…"></div>
+          <div class="table-wrap"><table id="survey-table"></table></div>
+        </div>
+      </section>
+
+      <!-- USERS -->
+      <section class="tab" id="tab-users" hidden>
+        <div class="card">
+          <div class="card-head"><h2>Users</h2></div>
+          <div class="table-wrap"><table id="user-table"></table></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>

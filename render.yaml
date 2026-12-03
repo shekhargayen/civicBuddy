@@ -3,11 +3,12 @@ services:
   - type: web
     name: civicbuddy
     runtime: static
-    # Plain HTML/CSS/JS, nothing to build.
-    buildCommand: echo "No build step"
+    # Plain HTML/CSS/JS; the admin dashboard (Dashboard/web) is served at /dashboard.
+    buildCommand: mkdir -p webpage/dashboard && cp -R Dashboard/web/. webpage/dashboard/
     staticPublishPath: ./webpage
     # Only redeploy when the landing page changes, not on app commits.
     buildFilter:
       paths:
         - webpage/**
+        - Dashboard/web/**
         - render.yaml

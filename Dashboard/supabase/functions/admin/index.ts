@@ -1,0 +1,299 @@
+// CivicBuddy Dashboard admin API (Supabase Edge Function "admin").
+//
+// Every request must carry the signed-in user's Supabase token; only emails
+// in the ADMIN_EMAILS secret are served. GitHub and service-role keys stay
+// here on the server and never reach the browser.
+//
+// Secrets (Supabase -> Edge Functions -> Secrets):
+//   ADMIN_EMAILS   comma-separated admin emails
+//   GITHUB_TOKEN   fine-grained token for shekhargayen/civicBuddy with
+//                  Actions (read/write), Contents (read/write) and
+//                  Variables (read/write)
+// SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY are provided
+// by Supabase automatically.
+
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+const REPO = "shekhargayen/civicBuddy";
+const GH = `https://api.github.com/repos/${REPO}`;
+const PHOTO_BUCKET = "survey-photos";
+const STORAGE_LIMIT_MB = 1000; // free plan: 1 GB (decimal)
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { ...cors, "Content-Type": "application/json" },
+  });
+
+const env = (name: string) => Deno.env.get(name) ?? "";
+
+async function gh(path: string, init: RequestInit = {}) {
+  const res = await fetch(path.startsWith("http") ? path : `${GH}${path}`, {
+    ...init,
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${env("GITHUB_TOKEN")}`,
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "civicbuddy-dashboard",
+      ...(init.headers ?? {}),
+    },
+  });
+  const text = await res.text();
+  const body = text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    throw new Error(`GitHub ${res.status}: ${body?.message ?? text}`.slice(0, 300));
+  }
+  return body;
+}
+
+// Compact view of a workflow run.
+const runView = (r: any) => ({
+  id: r.id,
+  name: r.name,
+  event: r.event,
+  status: r.status,
+  conclusion: r.conclusion,
+  created_at: r.created_at,
+  updated_at: r.updated_at,
+  title: r.display_title,
+  url: r.html_url,
+});
+
+// ---------------------------------------------------------------- actions
+
+async function overview(admin: any) {
+  const [releases, backupRuns, releaseRuns, variable, runs, usage, surveys, users] =
+    await Promise.all([
+      gh("/releases?per_page=10"),
+      gh("/actions/workflows/backup.yml/runs?per_page=25"),
+      gh("/actions/workflows/dart.yml/runs?per_page=10"),
+      gh("/actions/variables/FREE_SPACE").catch(() => null),
+      admin.from("backup_runs").select("*").order("run_at", { ascending: false }).limit(40),
+      admin.rpc("storage_usage"),
+      admin.from("surveys").select("id, user_id, created_at, survey_data"),
+      admin.auth.admin.listUsers({ perPage: 1000 }),
+    ]);
+
+  const buckets = usage.data ?? [];
+  const usedBytes = buckets.reduce((s: number, b: any) => s + Number(b.bytes), 0);
+
+  const rows = surveys.data ?? [];
+  let points = 0, photos = 0, landmarks = 0, interviews = 0;
+  const perUser: Record<string, number> = {};
+  for (const s of rows) {
+    const d = s.survey_data ?? {};
+    for (const p of d.points ?? []) {
+      points++;
+      photos += (p.photos ?? []).length;
+      landmarks += (p.landmarks ?? []).length;
+    }
+    interviews += Array.isArray(d.citizens) ? d.citizens.length : d.citizen ? 1 : 0;
+    perUser[s.user_id] = (perUser[s.user_id] ?? 0) + 1;
+  }
+
+  return {
+    releases: (releases ?? []).map((r: any) => ({
+      tag: r.tag_name, name: r.name, published_at: r.published_at, url: r.html_url,
+      body: r.body, downloads: (r.assets ?? []).reduce((s: number, a: any) => s + a.download_count, 0),
+    })),
+    backupWorkflow: (backupRuns?.workflow_runs ?? []).map(runView),
+    releaseWorkflow: (releaseRuns?.workflow_runs ?? []).map(runView),
+    freeSpace: variable?.value === "1",
+    backupRuns: runs.data ?? [],
+    backupRunsError: runs.error?.message ?? null,
+    storage: {
+      usedMb: Math.round(usedBytes / 1e5) / 10,
+      limitMb: STORAGE_LIMIT_MB,
+      buckets,
+      error: usage.error?.message ?? null,
+    },
+    totals: {
+      surveys: rows.length, points, photos, landmarks, interviews,
+      users: users.data?.users?.length ?? 0,
+      surveyors: Object.keys(perUser).length,
+    },
+  };
+}
+
+async function runJobs(runId: number) {
+  const jobs = await gh(`/actions/runs/${runId}/jobs`);
+  return (jobs?.jobs ?? []).map((j: any) => ({
+    name: j.name, status: j.status, conclusion: j.conclusion,
+    started_at: j.started_at, completed_at: j.completed_at, url: j.html_url,
+    steps: (j.steps ?? []).map((s: any) => ({
+      number: s.number, name: s.name, status: s.status, conclusion: s.conclusion,
+      started_at: s.started_at, completed_at: s.completed_at,
+    })),
+  }));
+}
+
+async function runBackup(mode: string, dryRun: boolean) {
+  if (!["weekly", "check"].includes(mode)) throw new Error("mode must be weekly or check");
+  await gh("/actions/workflows/backup.yml/dispatches", {
+    method: "POST",
+    body: JSON.stringify({ ref: "main", inputs: { mode, dry_run: String(!!dryRun) } }),
+  });
+  return { started: true };
+}
+
+async function setFreeSpace(on: boolean) {
+  const value = on ? "1" : "0";
+  try {
+    await gh("/actions/variables/FREE_SPACE", {
+      method: "PATCH", body: JSON.stringify({ name: "FREE_SPACE", value }),
+    });
+  } catch {
+    await gh("/actions/variables", {
+      method: "POST", body: JSON.stringify({ name: "FREE_SPACE", value }),
+    });
+  }
+  return { freeSpace: on };
+}
+
+const b64decode = (s: string) =>
+  new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g, "")), (c) => c.charCodeAt(0)));
+const b64encode = (s: string) => {
+  const bytes = new TextEncoder().encode(s);
+  let bin = "";
+  bytes.forEach((b) => (bin += String.fromCharCode(b)));
+  return btoa(bin);
+};
+
+// Version bump in pubspec.yaml on main = a new release (GitHub Actions builds
+// and publishes it).
+async function release(version: string, adminEmail: string) {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("Version must look like 1.8.28");
+  const file = await gh("/contents/pubspec.yaml?ref=main");
+  const text = b64decode(file.content);
+  const m = text.match(/^version:\s*(\d+)\.(\d+)\.(\d+)\+(\d+)\s*$/m);
+  if (!m) throw new Error("Could not read the version in pubspec.yaml");
+  const current = [m[1], m[2], m[3]].map(Number);
+  const next = version.split(".").map(Number);
+  const newer = next[0] - current[0] || next[1] - current[1] || next[2] - current[2];
+  if (newer <= 0) throw new Error(`Version must be newer than ${current.join(".")}`);
+  const build = Number(m[4]) + 1;
+  const updated = text.replace(m[0], `version: ${version}+${build}`);
+  const commit = await gh("/contents/pubspec.yaml", {
+    method: "PUT",
+    body: JSON.stringify({
+      message: `Release CivicBuddy v${version}\n\nStarted from the CivicBuddy dashboard by ${adminEmail}.`,
+      content: b64encode(updated),
+      sha: file.sha,
+      branch: "main",
+    }),
+  });
+  return { version, build, commit: commit?.commit?.html_url };
+}
+
+async function listSurveys(admin: any) {
+  const [{ data, error }, users] = await Promise.all([
+    admin.from("surveys")
+      .select("id, survey_id, user_id, status, started_at, ended_at, created_at, survey_data")
+      .order("created_at", { ascending: false }),
+    admin.auth.admin.listUsers({ perPage: 1000 }),
+  ]);
+  if (error) throw new Error(error.message);
+  const emails = Object.fromEntries((users.data?.users ?? []).map((u: any) => [u.id, u.email]));
+  return (data ?? []).map((s: any) => {
+    const d = s.survey_data ?? {};
+    const pts = d.points ?? [];
+    return {
+      id: s.id, survey_id: s.survey_id, user_id: s.user_id, email: emails[s.user_id] ?? "",
+      status: s.status, created_at: s.created_at, ended_at: s.ended_at,
+      points: pts.length,
+      photos: pts.reduce((n: number, p: any) => n + (p.photos ?? []).length, 0),
+      landmarks: pts.reduce((n: number, p: any) => n + (p.landmarks ?? []).length, 0),
+      interviews: Array.isArray(d.citizens) ? d.citizens.length : d.citizen ? 1 : 0,
+      areas: [...new Set(pts.map((p: any) => p.area).filter(Boolean))].slice(0, 4),
+    };
+  });
+}
+
+async function deleteSurvey(admin: any, id: number) {
+  const { data: row, error } = await admin.from("surveys").select("id, survey_data").eq("id", id).single();
+  if (error || !row) throw new Error(error?.message ?? "Survey not found");
+  const paths: string[] = [];
+  for (const p of row.survey_data?.points ?? []) {
+    for (const x of [...(p.photos ?? []), ...(p.landmarks ?? [])]) {
+      if (x?.storage_path) paths.push(x.storage_path);
+    }
+  }
+  const del = await admin.from("surveys").delete().eq("id", id);
+  if (del.error) throw new Error(del.error.message);
+  if (paths.length) await admin.storage.from(PHOTO_BUCKET).remove(paths);
+  return { deleted: id, photosRemoved: paths.length };
+}
+
+async function listUsers(admin: any) {
+  const [users, surveys] = await Promise.all([
+    admin.auth.admin.listUsers({ perPage: 1000 }),
+    admin.from("surveys").select("user_id, created_at"),
+  ]);
+  const counts: Record<string, { n: number; last: string }> = {};
+  for (const s of surveys.data ?? []) {
+    const c = (counts[s.user_id] ??= { n: 0, last: "" });
+    c.n++;
+    if (s.created_at > c.last) c.last = s.created_at;
+  }
+  return (users.data?.users ?? []).map((u: any) => ({
+    id: u.id,
+    email: u.email,
+    name: u.user_metadata?.full_name ?? u.user_metadata?.name ?? "",
+    created_at: u.created_at,
+    last_sign_in_at: u.last_sign_in_at,
+    banned: !!u.banned_until && new Date(u.banned_until) > new Date(),
+    surveys: counts[u.id]?.n ?? 0,
+    last_survey_at: counts[u.id]?.last || null,
+  }));
+}
+
+async function setBanned(admin: any, userId: string, banned: boolean, selfId: string) {
+  if (userId === selfId) throw new Error("You cannot block your own account");
+  const { error } = await admin.auth.admin.updateUserById(userId, {
+    ban_duration: banned ? "876000h" : "none",
+  });
+  if (error) throw new Error(error.message);
+  return { userId, banned };
+}
+
+// ---------------------------------------------------------------- server
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+
+  try {
+    const userClient = createClient(env("SUPABASE_URL"), env("SUPABASE_ANON_KEY"), {
+      global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } },
+    });
+    const { data: { user } } = await userClient.auth.getUser();
+    const admins = env("ADMIN_EMAILS").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+    if (!user?.email || !admins.includes(user.email.toLowerCase())) {
+      return json({ error: "Not an admin" }, 403);
+    }
+
+    const admin = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"));
+    const { action, ...p } = await req.json();
+
+    switch (action) {
+      case "overview": return json(await overview(admin));
+      case "runJobs": return json(await runJobs(Number(p.runId)));
+      case "runBackup": return json(await runBackup(p.mode, !!p.dryRun));
+      case "setFreeSpace": return json(await setFreeSpace(!!p.on));
+      case "release": return json(await release(String(p.version ?? ""), user.email));
+      case "listSurveys": return json(await listSurveys(admin));
+      case "deleteSurvey": return json(await deleteSurvey(admin, Number(p.id)));
+      case "listUsers": return json(await listUsers(admin));
+      case "setBanned": return json(await setBanned(admin, String(p.userId), !!p.banned, user.id));
+      default: return json({ error: `Unknown action ${action}` }, 400);
+    }
+  } catch (e) {
+    return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+  }
+});

@@ -495,8 +495,33 @@ def free_space(surveys: list, supabase_photos: dict, used: int, state: dict, wor
 # Main
 # ------------------------------------------------------------------
 
+# What this run did, written to the backup_runs table for the dashboard.
+REPORT: dict = {}
+
+
+def report_run(mode: str, status: str, message: str) -> None:
+    """Best effort: a missing table or network error never fails the run."""
+    row = {
+        "mode": mode,
+        "trigger": REPORT.get("trigger", mode),
+        "dry_run": DRY_RUN,
+        "status": status,
+        "message": message[:500],
+        "github_run_id": os.environ.get("GITHUB_RUN_ID"),
+        **{k: REPORT.get(k) for k in (
+            "surveys", "photos", "photos_copied_mb", "storage_used_mb",
+            "storage_percent", "after_freeing_mb", "drive_folder")},
+    }
+    try:
+        sb("POST", "/rest/v1/backup_runs", json=row,
+           headers={"Prefer": "return=minimal"})
+    except BackupError as e:
+        log(f"(could not record this run for the dashboard: {e})")
+
+
 def full_run(trigger: str) -> int:
     work = tempfile.mkdtemp(prefix="civicbuddy-backup-")
+    REPORT["trigger"] = trigger
     try:
         health_check()
         state = drive_read_json("state.json", {})
@@ -527,6 +552,13 @@ def full_run(trigger: str) -> int:
             log(f"Above {CLEAN_PERCENT}%: freeing space until below {FREE_TO_PERCENT}%")
             freed_to = free_space(surveys, photos, used, state, work)
 
+        REPORT.update(
+            surveys=len(surveys), photos=len(photos),
+            photos_copied_mb=round(copied / 1e6, 1),
+            storage_used_mb=round(used / 1e6, 1), storage_percent=round(percent),
+            after_freeing_mb=None if freed_to is None else round(freed_to / 1e6, 1),
+            drive_folder=f"{ROOT}/db/{TODAY}",
+        )
         drive_write_text("state.json", json.dumps(state, indent=1))
         append_log({
             "date": NOW.strftime("%Y-%m-%d %H:%M UTC"), "trigger": trigger,
@@ -567,6 +599,7 @@ def check_run() -> int:
     check_settings()
     used, _ = storage_usage()
     percent = used / LIMIT_BYTES * 100
+    REPORT.update(storage_used_mb=round(used / 1e6, 1), storage_percent=round(percent))
     log(f"Storage check: {mb(used)} of {mb(LIMIT_BYTES)} ({percent:.0f}%)")
     if percent > CLEAN_PERCENT:
         log(f"Above {CLEAN_PERCENT}%: starting the backup now")
@@ -584,11 +617,19 @@ def main() -> int:
     if DRY_RUN:
         log("DRY RUN: nothing will be changed")
     try:
-        return full_run("weekly") if args.mode == "weekly" else check_run()
+        code = full_run("weekly") if args.mode == "weekly" else check_run()
     except BackupError as e:
         print(f"::error::{e}")
         log(f"FAILED: {e}")
+        report_run(args.mode, "failed", str(e))
         return 1
+    status = {0: "success", 2: "warning"}.get(code, "failed")
+    percent = REPORT.get("storage_percent")
+    message = (f"Storage {percent}% full" if status == "warning" else
+               "Backup finished" if "photos" in REPORT else
+               f"Storage check: {percent}%")
+    report_run(args.mode, status, message)
+    return code
 
 
 if __name__ == "__main__":

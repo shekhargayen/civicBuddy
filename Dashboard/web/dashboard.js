@@ -1,0 +1,388 @@
+// CivicBuddy Dashboard. Everything goes through the "admin" Supabase Edge
+// Function, which only answers listed admin emails.
+
+const SUPABASE_URL = 'https://cloibccvjophbgybklut.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_2MGV36gT3YY6aLlnFpBqQA_oe6ZE2fJ';
+const REPO_URL = 'https://github.com/shekhargayen/civicBuddy';
+const SITE_URL = 'https://civicbuddy.onrender.com/';
+
+const client = supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+let data = null;
+let surveys = [];
+let pollTimer = null;
+
+// ------------------------------------------------------------ helpers
+
+async function api(action, body = {}) {
+  const { data: res, error } = await client.functions.invoke('admin', { body: { action, ...body } });
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context.json()).error || msg; } catch { /* keep */ }
+    throw new Error(msg);
+  }
+  return res;
+}
+
+function toast(text, ms = 3500) {
+  const t = $('toast');
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.hidden = true; }, ms);
+}
+
+function ago(iso) {
+  if (!iso) return '—';
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+function when(iso) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleString(undefined, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+function duration(a, b) {
+  if (!a || !b) return '';
+  const s = Math.max(0, (new Date(b) - new Date(a)) / 1000);
+  return s < 60 ? `${Math.round(s)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
+}
+
+// GitHub status/conclusion -> icon class + symbol
+function state(status, conclusion) {
+  if (status && status !== 'completed') return ['info', '●'];
+  return {
+    success: ['ok', '✓'], failure: ['bad', '✕'], cancelled: ['idle', '⊘'],
+    skipped: ['idle', '–'], warning: ['warn', '!'],
+  }[conclusion] ?? ['idle', '–'];
+}
+
+function nextSunday() {
+  // Sunday 02:00 IST = Saturday 20:30 UTC.
+  const d = new Date();
+  const n = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 20, 30));
+  n.setUTCDate(n.getUTCDate() + ((6 - n.getUTCDay() + 7) % 7));
+  if (n <= d) n.setUTCDate(n.getUTCDate() + 7);
+  return n;
+}
+
+// ------------------------------------------------------------ tabs
+
+const titles = { overview: 'Overview', releases: 'Releases', backups: 'Backup & checks', surveys: 'Surveys', users: 'Users' };
+
+function showTab(name) {
+  if (!titles[name]) name = 'overview';
+  for (const t of Object.keys(titles)) $(`tab-${t}`).hidden = t !== name;
+  document.querySelectorAll('.side nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === name));
+  $('page-title').textContent = titles[name];
+  if (name === 'surveys' && !surveys.length) loadSurveys();
+  if (name === 'users') loadUsers();
+}
+
+document.querySelectorAll('[data-tab]').forEach((a) => a.addEventListener('click', (e) => {
+  e.preventDefault();
+  history.replaceState(null, '', `#${a.dataset.tab}`);
+  showTab(a.dataset.tab);
+}));
+
+// ------------------------------------------------------------ render
+
+function renderOverview() {
+  const { totals, storage, releases, backupRuns, backupWorkflow, releaseWorkflow } = data;
+  const latest = releases[0];
+  const pct = storage.usedMb / storage.limitMb * 100;
+  const lastBackup = backupRuns.find((r) => r.mode === 'weekly' && !r.dry_run);
+
+  $('kpis').innerHTML = [
+    ['Latest version', latest?.tag ?? '—', latest ? ago(latest.published_at) : ''],
+    ['Surveys', totals.surveys, `${totals.surveyors} surveyors`],
+    ['Points', totals.points, `${totals.interviews} interviews`],
+    ['Photos', totals.photos, `${totals.landmarks} landmark photos`],
+    ['Users', totals.users, 'signed up'],
+    ['Storage', `${Math.round(pct)}%`, `${storage.usedMb} / ${storage.limitMb} MB`],
+  ].map(([k, v, s]) => `<div class="card kpi"><small>${esc(k)}</small><b>${esc(v)}</b><em>${esc(s)}</em></div>`).join('');
+
+  // Gauge
+  const arc = $('gauge-arc');
+  const level = pct > 90 ? 'bad' : pct > 80 ? 'warn' : 'ok';
+  arc.style.stroke = `var(--${level})`;
+  arc.style.strokeDashoffset = String(314.16 * (1 - Math.min(pct, 100) / 100));
+  $('gauge-pct').textContent = `${pct.toFixed(1)}%`;
+  $('gauge-mb').textContent = `${storage.usedMb} of ${storage.limitMb} MB`;
+  $('storage-pill').className = `pill ${level}`;
+  $('storage-pill').textContent = { ok: 'Normal', warn: 'Warning', bad: 'Freeing space' }[level];
+  $('buckets').textContent = storage.error
+    ? `Storage details unavailable: ${storage.error}`
+    : storage.buckets.map((b) => `${b.bucket}: ${b.files} files, ${(b.bytes / 1e6).toFixed(1)} MB`).join(' · ');
+
+  // Health
+  const lastCheck = backupWorkflow.find((r) => r.event === 'schedule');
+  const lastBuild = releaseWorkflow[0];
+  const health = [
+    ['Supabase', 'ok', 'Database and storage reachable'],
+    ['GitHub', 'ok', 'Releases and workflows reachable'],
+    lastBuild && ['Last app build', state(lastBuild.status, lastBuild.conclusion)[0], `${lastBuild.conclusion ?? lastBuild.status} · ${ago(lastBuild.created_at)}`],
+    lastCheck && ['Scheduled backup job', state(lastCheck.status, lastCheck.conclusion)[0], `${lastCheck.conclusion ?? lastCheck.status} · ${ago(lastCheck.created_at)}`],
+    ['Next weekly backup', 'info', when(nextSunday().toISOString())],
+    ['Free space automatically', data.freeSpace ? 'ok' : 'idle', data.freeSpace ? 'On' : 'Off'],
+  ].filter(Boolean);
+  $('health').innerHTML = health.map(([name, cls, text]) =>
+    `<li><i class="dot ${cls}"></i><b>${esc(name)}</b><small>${esc(text)}</small></li>`).join('') +
+    '<li id="site-health"><i class="dot idle pulse"></i><b>Website</b><small>checking…</small></li>';
+  fetch(SITE_URL, { mode: 'no-cors', cache: 'no-store' })
+    .then(() => { $('site-health').innerHTML = '<i class="dot ok"></i><b>Website</b><small>civicbuddy.onrender.com online</small>'; })
+    .catch(() => { $('site-health').innerHTML = '<i class="dot bad"></i><b>Website</b><small>not reachable</small>'; });
+
+  $('latest-release').innerHTML = latest
+    ? `<div class="rel-mini"><b style="font-size:20px">${esc(latest.tag)}</b>
+       <p class="muted small">Published ${when(latest.published_at)} · ${latest.downloads} APK downloads</p>
+       <a class="link" href="${esc(latest.url)}" target="_blank" rel="noopener">Open on GitHub →</a></div>`
+    : '<p class="empty">No releases yet.</p>';
+
+  const recent = backupRuns.slice(0, 5);
+  $('recent-backups').innerHTML = data.backupRunsError
+    ? `<p class="empty">Run the dashboard SQL setup first (${esc(data.backupRunsError)}).</p>`
+    : recent.length
+      ? `<div class="health">${recent.map((r) => `<li><i class="dot ${r.status === 'success' ? 'ok' : r.status === 'warning' ? 'warn' : 'bad'}"></i>
+          <b>${r.mode === 'weekly' ? 'Full backup' : 'Storage check'}${r.dry_run ? ' (dry run)' : ''}</b>
+          <small>${esc(r.status)} · ${ago(r.run_at)}</small></li>`).join('')}</div>`
+      : '<p class="empty">No backup reports yet; they appear after the next run.</p>';
+  if (lastBackup) $('updated').textContent += ` · last full backup ${ago(lastBackup.run_at)}`;
+}
+
+function runList(el, runs) {
+  el.innerHTML = runs.length ? runs.map((r) => {
+    const [cls, sym] = state(r.status, r.conclusion);
+    return `<div class="run" data-run="${r.id}">
+      <div class="run-head"><span class="run-icon ${cls}">${sym}</span>
+        <div class="run-title"><b>${esc(r.title || r.name)}</b>
+        <small>${esc(r.event === 'schedule' ? 'scheduled' : r.event)} · ${when(r.created_at)} · ${duration(r.created_at, r.updated_at)}</small></div>
+        <a class="link" href="${esc(r.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">GitHub ↗</a>
+      </div><div class="steps" hidden></div></div>`;
+  }).join('') : '<p class="empty">No runs yet.</p>';
+  el.querySelectorAll('.run').forEach((run) => run.querySelector('.run-head')
+    .addEventListener('click', () => toggleSteps(run)));
+}
+
+async function toggleSteps(run, force = false) {
+  const box = run.querySelector('.steps');
+  if (!box.hidden && !force) { box.hidden = true; return; }
+  box.hidden = false;
+  if (!force) box.innerHTML = '<div class="step muted">Loading steps…</div>';
+  try {
+    const jobs = await api('runJobs', { runId: run.dataset.run });
+    box.innerHTML = jobs.map((j) => j.steps.map((s) => {
+      const [cls, sym] = state(s.status, s.conclusion);
+      return `<div class="step"><span class="run-icon ${cls}" style="width:18px;height:18px;font-size:10px">${sym}</span>
+        <span>${esc(s.name)}</span><em>${duration(s.started_at, s.completed_at)}</em></div>`;
+    }).join('')).join('') || '<div class="step muted">No steps yet.</div>';
+    // Keep refreshing while it runs.
+    if (jobs.some((j) => j.status !== 'completed')) setTimeout(() => toggleSteps(run, true), 5000);
+  } catch (e) {
+    box.innerHTML = `<div class="step muted">${esc(e.message)}</div>`;
+  }
+}
+
+function renderReleases() {
+  runList($('release-runs'), data.releaseWorkflow);
+  $('release-list').innerHTML = data.releases.map((r) => `<div class="rel"><div class="rail"></div><div class="body">
+      <b>${esc(r.tag)}</b> <span class="muted small">· ${when(r.published_at)} · ${r.downloads} downloads ·
+      <a class="link" href="${esc(r.url)}" target="_blank" rel="noopener">GitHub</a></span>
+      <pre>${esc((r.body || '').replace(/^## Changes\s*/, '').slice(0, 600))}</pre></div></div>`).join('')
+    || '<p class="empty">No releases yet.</p>';
+  const latest = data.releases[0]?.tag?.replace(/^v/, '');
+  if (latest) {
+    const p = latest.split('.').map(Number);
+    $('release-version').placeholder = `${p[0]}.${p[1]}.${p[2] + 1}`;
+  }
+}
+
+function renderBackups() {
+  runList($('backup-runs'), data.backupWorkflow);
+  $('free-space').checked = data.freeSpace;
+  const rows = data.backupRuns;
+  $('drive-table').innerHTML = data.backupRunsError
+    ? `<tr><td class="empty">Run Dashboard/supabase/setup.sql first (${esc(data.backupRunsError)}).</td></tr>`
+    : `<thead><tr><th>When</th><th>Type</th><th>Result</th><th class="num">Surveys</th><th class="num">Photos</th>
+        <th class="num">Copied</th><th>Storage</th><th>Drive folder</th></tr></thead><tbody>` +
+      (rows.length ? rows.map((r) => `<tr>
+        <td>${when(r.run_at)}</td>
+        <td>${r.mode === 'weekly' ? 'Full backup' : 'Storage check'}${r.dry_run ? ' · dry' : ''}</td>
+        <td><span class="pill ${r.status === 'success' ? 'ok' : r.status === 'warning' ? 'warn' : 'bad'}" title="${esc(r.message)}">${esc(r.status)}</span></td>
+        <td class="num">${r.surveys ?? '–'}</td><td class="num">${r.photos ?? '–'}</td>
+        <td class="num">${r.photos_copied_mb != null ? `${r.photos_copied_mb} MB` : '–'}</td>
+        <td>${r.storage_percent != null ? `<div class="bar" title="${r.storage_used_mb} MB"><i style="width:${Math.min(100, r.storage_percent)}%"></i></div><small class="muted">${r.storage_percent}%</small>` : '–'}</td>
+        <td class="small muted">${esc(r.drive_folder || '–')}</td></tr>`).join('')
+      : '<tr><td colspan="8" class="empty">No reports yet; they appear after the next backup or check.</td></tr>') + '</tbody>';
+}
+
+async function loadSurveys() {
+  $('survey-table').innerHTML = '<tr><td class="empty">Loading…</td></tr>';
+  try {
+    surveys = await api('listSurveys');
+    renderSurveys();
+  } catch (e) {
+    $('survey-table').innerHTML = `<tr><td class="empty">${esc(e.message)}</td></tr>`;
+  }
+}
+
+function renderSurveys() {
+  const q = $('survey-search').value.trim().toLowerCase();
+  const rows = surveys.filter((s) => !q || [s.survey_id, s.email, ...s.areas].join(' ').toLowerCase().includes(q));
+  $('survey-table').innerHTML = `<thead><tr><th>Survey</th><th>Surveyor</th><th>Submitted</th><th>Areas</th>
+    <th class="num">Points</th><th class="num">Photos</th><th class="num">Landmarks</th><th class="num">Interviews</th><th></th></tr></thead><tbody>` +
+    (rows.map((s) => `<tr><td><b>${esc(s.survey_id)}</b></td><td>${esc(s.email || s.user_id.slice(0, 8))}</td>
+      <td>${when(s.created_at)}</td><td class="small">${esc(s.areas.join(', '))}</td>
+      <td class="num">${s.points}</td><td class="num">${s.photos}</td><td class="num">${s.landmarks}</td><td class="num">${s.interviews}</td>
+      <td><button class="btn danger" data-del="${s.id}" data-name="${esc(s.survey_id)}">Delete</button></td></tr>`).join('')
+      || '<tr><td colspan="9" class="empty">No surveys.</td></tr>') + '</tbody>';
+  document.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm(`Delete survey ${b.dataset.name} and all its photos? This cannot be undone (photos stay in the Google Drive backup).`)) return;
+    b.disabled = true;
+    try {
+      const r = await api('deleteSurvey', { id: b.dataset.del });
+      toast(`Deleted ${b.dataset.name} (${r.photosRemoved} photos).`);
+      surveys = surveys.filter((s) => String(s.id) !== b.dataset.del);
+      renderSurveys();
+    } catch (e) { toast(e.message); b.disabled = false; }
+  }));
+}
+
+async function loadUsers() {
+  $('user-table').innerHTML = '<tr><td class="empty">Loading…</td></tr>';
+  try {
+    const users = await api('listUsers');
+    $('user-table').innerHTML = `<thead><tr><th>User</th><th>Joined</th><th>Last sign-in</th><th class="num">Surveys</th>
+      <th>Last survey</th><th>Status</th><th></th></tr></thead><tbody>` +
+      users.sort((a, b) => b.surveys - a.surveys).map((u) => `<tr>
+        <td><b>${esc(u.name || u.email)}</b><br><small class="muted">${esc(u.email)}</small></td>
+        <td>${when(u.created_at)}</td><td>${ago(u.last_sign_in_at)}</td><td class="num">${u.surveys}</td>
+        <td>${ago(u.last_survey_at)}</td>
+        <td><span class="pill ${u.banned ? 'bad' : 'ok'}">${u.banned ? 'Blocked' : 'Active'}</span></td>
+        <td><button class="btn ${u.banned ? 'ghost' : 'danger'}" data-ban="${u.id}" data-to="${u.banned ? '0' : '1'}">${u.banned ? 'Unblock' : 'Block'}</button></td>
+      </tr>`).join('') + '</tbody>';
+    document.querySelectorAll('[data-ban]').forEach((b) => b.addEventListener('click', async () => {
+      const block = b.dataset.to === '1';
+      if (block && !confirm('Block this user? They can no longer sign in to the app or website.')) return;
+      b.disabled = true;
+      try { await api('setBanned', { userId: b.dataset.ban, banned: block }); toast(block ? 'User blocked.' : 'User unblocked.'); loadUsers(); }
+      catch (e) { toast(e.message); b.disabled = false; }
+    }));
+  } catch (e) {
+    $('user-table').innerHTML = `<tr><td class="empty">${esc(e.message)}</td></tr>`;
+  }
+}
+
+async function load() {
+  $('refresh').disabled = true;
+  $('updated').textContent = 'Loading…';
+  try {
+    data = await api('overview');
+    renderOverview();
+    renderReleases();
+    renderBackups();
+    $('updated').textContent = `Updated ${new Date().toLocaleTimeString()}` + $('updated').textContent.replace(/^Loading…/, '');
+    // Refresh while something is running.
+    clearTimeout(pollTimer);
+    const running = [...data.backupWorkflow, ...data.releaseWorkflow].some((r) => r.status !== 'completed');
+    if (running) pollTimer = setTimeout(load, 15000);
+  } catch (e) {
+    $('updated').textContent = `Could not load: ${e.message}`;
+  } finally {
+    $('refresh').disabled = false;
+  }
+}
+
+// ------------------------------------------------------------ controls
+
+$('refresh').addEventListener('click', load);
+$('survey-search').addEventListener('input', renderSurveys);
+
+document.querySelectorAll('[data-run]').forEach((b) => {
+  if (b.closest('.runs')) return;
+  b.addEventListener('click', async () => {
+    const mode = b.dataset.run;
+    const dry = b.dataset.dry === '1';
+    b.disabled = true;
+    try {
+      await api('runBackup', { mode, dryRun: dry });
+      toast(`${dry ? 'Dry run' : mode === 'weekly' ? 'Full backup' : 'Storage check'} started. It appears below in a few seconds.`);
+      setTimeout(load, 6000);
+    } catch (e) { toast(e.message); }
+    finally { b.disabled = false; }
+  });
+});
+
+$('free-space').addEventListener('change', async (e) => {
+  const on = e.target.checked;
+  try { await api('setFreeSpace', { on }); toast(`Free space automatically: ${on ? 'on' : 'off'}.`); }
+  catch (err) { e.target.checked = !on; toast(err.message); }
+});
+
+$('release-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const version = $('release-version').value.trim();
+  if (!confirm(`Release CivicBuddy v${version}? GitHub will build and publish it to all users.`)) return;
+  const btn = e.target.querySelector('button');
+  btn.disabled = true;
+  try {
+    await api('release', { version });
+    toast(`v${version} started. Follow the build below.`, 6000);
+    $('release-version').value = '';
+    setTimeout(load, 8000);
+  } catch (err) { toast(err.message, 6000); }
+  finally { btn.disabled = false; }
+});
+
+// ------------------------------------------------------------ theme + auth
+
+const root = document.documentElement;
+try { const t = localStorage.getItem('civicbuddy-theme'); if (t) root.dataset.theme = t; } catch { /* ignore */ }
+$('theme').addEventListener('click', () => {
+  const dark = root.dataset.theme === 'dark' || (!root.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+  root.dataset.theme = dark ? 'light' : 'dark';
+  try { localStorage.setItem('civicbuddy-theme', root.dataset.theme); } catch { /* ignore */ }
+});
+
+$('sign-in').addEventListener('click', () => client.auth.signInWithOAuth({
+  provider: 'google', options: { redirectTo: `${location.origin}${location.pathname}` },
+}));
+const signOut = async () => { await client.auth.signOut(); location.hash = ''; location.reload(); };
+$('sign-out').addEventListener('click', signOut);
+$('gate-sign-out').addEventListener('click', signOut);
+
+let started = false;
+async function start(session) {
+  if (!session?.user) { $('gate').hidden = false; $('shell').hidden = true; return; }
+  if (started) return;
+  started = true;
+  const u = session.user;
+  const meta = u.user_metadata || {};
+  $('me-name').textContent = meta.full_name || meta.name || 'Admin';
+  $('me-email').textContent = u.email || '';
+  if (meta.avatar_url || meta.picture) { $('me-photo').src = meta.avatar_url || meta.picture; $('me-photo').hidden = false; }
+  try {
+    data = await api('overview');
+  } catch (e) {
+    started = false;
+    $('gate').hidden = false; $('shell').hidden = true;
+    $('gate-text').textContent = e.message === 'Not an admin'
+      ? `${u.email} is not a dashboard admin.`
+      : `Could not open the dashboard: ${e.message}`;
+    $('sign-in').hidden = true; $('gate-sign-out').hidden = false;
+    return;
+  }
+  $('gate').hidden = true; $('shell').hidden = false;
+  renderOverview(); renderReleases(); renderBackups();
+  $('updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
+  showTab(location.hash.slice(1));
+}
+
+client.auth.onAuthStateChange((_e, session) => setTimeout(() => start(session), 0));
+client.auth.getSession().then(({ data: d }) => start(d.session));
