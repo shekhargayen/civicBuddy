@@ -246,6 +246,36 @@ async function healthReport(admin: any) {
   };
 }
 
+// Full export with original photos (admins only): one row per request in
+// data_exports; GitHub (export.yml) builds the ZIP from Google Drive and
+// fills in the link. A recent export is reused instead of building again.
+async function requestExport(admin: any, by: string, fresh: boolean) {
+  const since = new Date(Date.now() - 20 * 3600e3).toISOString();
+  const { data: recent } = await admin.from("data_exports").select("*").gte("created_at", since)
+    .in("status", fresh ? ["queued", "running"] : ["queued", "running", "ready"])
+    .order("created_at", { ascending: false }).limit(1);
+  if (recent?.[0]) return recent[0];
+  const { data: row, error } = await admin.from("data_exports").insert({ requested_by: by }).select().single();
+  if (error) throw new Error(error.message);
+  try {
+    await gh("/actions/workflows/export.yml/dispatches", {
+      method: "POST", body: JSON.stringify({ ref: "main", inputs: { export_id: row.id } }),
+    });
+  } catch (e) {
+    await admin.from("data_exports").update({ status: "failed", message: String((e as Error).message) }).eq("id", row.id);
+    throw e;
+  }
+  return row;
+}
+
+async function exportStatus(admin: any, id?: string) {
+  let q = admin.from("data_exports").select("*");
+  q = id ? q.eq("id", id) : q.order("created_at", { ascending: false }).limit(1);
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  return data?.[0] ?? null;
+}
+
 // Runs that are queued or running right now, in any workflow (Live jobs).
 async function liveRuns() {
   const [running, queued, waiting] = await Promise.all(
@@ -548,6 +578,8 @@ Deno.serve(async (req) => {
       case "runJobs": return json(await runJobs(Number(p.runId)));
       case "workflows": return json(await workflows());
       case "live": return json(await liveRuns());
+      case "requestExport": return json(await requestExport(admin, email, !!p.fresh));
+      case "exportStatus": return json(await exportStatus(admin, p.id));
       case "healthReport": return json(await healthReport(admin));
       case "dispatch": return json(await dispatchWorkflow(Number(p.workflowId), p.inputs ?? {}));
       case "runBackup": return json(await runBackup(p.mode, !!p.dryRun));

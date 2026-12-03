@@ -633,6 +633,7 @@ $('sign-out').addEventListener('click', async () => {
 });
 
 async function showSignedIn(user) {
+  initFullExport();
   const meta = user.user_metadata || {};
   $('account-name').textContent = meta.full_name || meta.name || 'Signed in';
   $('account-email').textContent = user.email || '';
@@ -676,3 +677,65 @@ client.auth.onAuthStateChange((_event, session) => {
 });
 
 client.auth.getSession().then(({ data }) => refresh(data.session));
+
+// ------------------------------------------------------------
+// Full export with ORIGINAL photos (admins only). GitHub builds the ZIP
+// from the Google Drive backup; this shows its progress and the link.
+
+async function adminApi(action, body = {}) {
+  const { data, error } = await client.functions.invoke('admin', { body: { action, ...body } });
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context.json()).error || msg; } catch { /* keep */ }
+    throw new Error(msg);
+  }
+  return data;
+}
+
+let exportTimer = null;
+function showExport(row) {
+  const box = document.getElementById('fx-status');
+  const btn = document.getElementById('fx-start');
+  clearTimeout(exportTimer);
+  if (!row) { box.innerHTML = ''; btn.disabled = false; return; }
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const when = new Date(row.created_at).toLocaleString();
+  if (row.status === 'ready') {
+    box.innerHTML = `<p class="fx-ok"><b>✓ Ready</b> · ${esc(row.message)} · made ${esc(when)}</p>
+      <p><a class="btn btn-primary" href="${esc(row.link || row.view_link)}" target="_blank" rel="noopener">Open in Google Drive</a>
+      <a class="fx-link" href="${esc(row.view_link)}" target="_blank" rel="noopener">exports folder</a></p>
+      <p class="fx-note">Private: it opens only with the Google account that owns the CivicBuddy backup (in Drive: CivicBuddy-Backup → exports). Use ⬇ Download in Drive. Kept for 7 days.
+      <button class="link-button" type="button" id="fx-again">Make a new export</button></p>`;
+    btn.hidden = true;
+    document.getElementById('fx-again').onclick = () => startExport(true);
+  } else if (row.status === 'failed') {
+    box.innerHTML = `<p class="fx-bad"><b>✕ Export failed</b> · ${esc(row.message || '')}</p>`;
+    btn.hidden = false; btn.disabled = false;
+  } else {
+    box.innerHTML = `<div class="progress"><div class="progress-head"><p>${esc(row.message || 'Waiting for GitHub to start…')}</p><b>…</b></div>
+      <div class="progress-bar"><span class="fx-indeterminate"></span></div></div>
+      <p class="fx-note">This takes a few minutes. You can leave this page open or come back later.</p>`;
+    btn.hidden = true;
+    exportTimer = setTimeout(async () => {
+      try { showExport(await adminApi('exportStatus', { id: row.id })); } catch { showExport(row); }
+    }, 8000);
+  }
+}
+
+async function startExport(fresh = false) {
+  const btn = document.getElementById('fx-start');
+  btn.disabled = true;
+  try { showExport(await adminApi('requestExport', { fresh })); }
+  catch (e) { document.getElementById('fx-status').innerHTML = `<p class="fx-bad">${e.message}</p>`; btn.disabled = false; btn.hidden = false; }
+}
+
+// Only admins see the card (the function refuses everyone else).
+async function initFullExport() {
+  const card = document.getElementById('full-export');
+  try {
+    const last = await adminApi('exportStatus');
+    card.hidden = false;
+    document.getElementById('fx-start').onclick = () => startExport(false);
+    if (last && (last.status !== 'ready' || Date.now() - new Date(last.created_at) < 20 * 3600e3)) showExport(last);
+  } catch { card.hidden = true; }
+}

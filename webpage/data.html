@@ -102,6 +102,12 @@
           </div>
         </div>
 
+        <div class="full-export" id="full-export" hidden>
+          <h2>Full export · original photos <small class="fx-badge">Admins</small></h2>
+          <p>Every survey and every photo at its <b>original full size</b>, taken from the Google Drive backup. (The download above gives small previews for photos older than 7 days.) GitHub builds one ZIP in a few minutes into the private Google Drive backup folder (CivicBuddy-Backup → exports), which only the backup's Google account can open.</p>
+          <button class="btn btn-primary" id="fx-start" type="button">Build full export</button>
+          <div id="fx-status"></div>
+        </div>
         <div class="empty" id="no-surveys" hidden>
           <h2>No survey data for this account</h2>
           <p>Survey data is only available to CivicBuddy surveyors. Submit at least one survey in the app with this Google account, then come back. If you use a different Google account in the app, sign out and sign in with that one.</p>
@@ -120,6 +126,7 @@
           <li><b>citizen_interviews.csv</b>: one row per interview: occupation, gender, age, location and every citizen question with its answer.</li>
           <li><b>surveys/&lt;survey ID&gt;/</b>: the full survey as <b>survey.json</b> and its photos in <b>point_1/photo_1.jpg</b> and so on.</li>
           <li><b>all_surveys.json</b>: all data exactly as stored, for programmers.</li>
+          <li><b>Photos:</b> photos from the last 7 days are full size; older photos are ~50 KB previews (originals are kept in the Google Drive backup; admins can get them with <b>Full export</b>).</li>
         </ul>
         <p>CSV files open in Excel and Google Sheets, Bengali text included.</p>
       </details>

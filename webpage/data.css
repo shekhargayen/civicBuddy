@@ -227,3 +227,14 @@ button.btn-ghost { border: 1.5px solid var(--line); color: var(--ink); }
   .account { flex-wrap: wrap; }
   .account .btn { width: auto; }
 }
+
+/* Full export (admins) */
+.full-export { margin-top: 1.6rem; padding: 1.1rem 1.2rem; border: 1.5px dashed var(--line); border-radius: 18px; }
+.full-export h2 { margin: 0 0 .4rem; font-size: 1.15rem; }
+.full-export p { color: var(--muted); }
+.fx-badge { font-size: .7rem; padding: .15rem .5rem; border-radius: 999px; background: var(--primary); color: #fff; vertical-align: middle; }
+.fx-ok b { color: #2e9e50; } .fx-bad { color: #d1453b; }
+.fx-link { margin-left: 1rem; font-weight: 600; }
+.fx-note { font-size: .9rem; }
+.fx-indeterminate { display: block; width: 35% !important; animation: fx-slide 1.4s ease-in-out infinite; }
+@keyframes fx-slide { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }

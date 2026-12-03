@@ -51,3 +51,21 @@ alter table public.dashboard_admins enable row level security;
 alter table public.dashboard_admins
   add column if not exists role text not null default 'admin'
   check (role in ('admin', 'viewer'));
+
+-- 5. Full exports with ORIGINAL photos (built by .github/workflows/export.yml
+--    from the Google Drive backup). Admins only, through the admin function;
+--    no policies, so only the service role can read or write it.
+create table if not exists public.data_exports (
+  id uuid primary key default gen_random_uuid(),
+  requested_by text,
+  status text not null default 'queued',   -- queued | running | ready | failed
+  message text,
+  link text,          -- direct download
+  view_link text,     -- Google Drive page
+  size_mb numeric,
+  surveys int,
+  photos int,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.data_exports enable row level security;

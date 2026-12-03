@@ -332,3 +332,15 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .rp-check em { color: var(--muted); font-style: normal; font-size: 11.5px; text-align: right; }
 @media (max-width: 560px) { .rp-check { grid-template-columns: auto 1fr auto; } .rp-check em { display: none; } }
 #hc-run.running { background: var(--info); }
+
+#fx-status { margin-top: 10px; font-size: 14px; }
+#fx-status .btn { display: inline-flex; }
+.fx-ok b { color: var(--ok); } .fx-bad { color: var(--bad); }
+.fx-link { margin-left: 12px; color: var(--primary); font-weight: 600; }
+.fx-note { color: var(--muted); font-size: 12.5px; }
+#fx-status .progress-head { display: flex; justify-content: space-between; }
+#fx-status .progress-bar { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+#fx-status .progress-bar span { height: 100%; background: var(--info); border-radius: 999px; }
+.fx-indeterminate { display: block; width: 35%; animation: fx-slide 1.4s ease-in-out infinite; }
+@keyframes fx-slide { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+.link-button { background: none; border: 0; color: var(--primary); font: inherit; font-weight: 600; cursor: pointer; padding: 0; }
