@@ -74,7 +74,7 @@ function nextSunday() {
 
 // ------------------------------------------------------------ tabs
 
-const titles = { overview: 'Overview', releases: 'Releases', backups: 'Backup & checks', surveys: 'Surveys', users: 'Users' };
+const titles = { overview: 'Overview', releases: 'Releases', backups: 'Backup & checks', surveys: 'Surveys', map: 'Survey map', photos: 'Photos', users: 'Users' };
 
 function showTab(name) {
   if (!titles[name]) name = 'overview';
@@ -83,6 +83,14 @@ function showTab(name) {
   $('page-title').textContent = titles[name];
   if (name === 'surveys' && !surveys.length) loadSurveys();
   if (name === 'users') loadUsers();
+  if (name === 'map') loadMap();
+  if (name === 'photos') loadPhotos();
+}
+
+function goTo(name) {
+  history.replaceState(null, '', `#${name}`);
+  showTab(name);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 document.querySelectorAll('[data-tab]').forEach((a) => a.addEventListener('click', (e) => {
@@ -100,13 +108,18 @@ function renderOverview() {
   const lastBackup = backupRuns.find((r) => r.mode === 'weekly' && !r.dry_run);
 
   $('kpis').innerHTML = [
-    ['Latest version', latest?.tag ?? '—', latest ? ago(latest.published_at) : ''],
-    ['Surveys', totals.surveys, `${totals.surveyors} surveyors`],
-    ['Points', totals.points, `${totals.interviews} interviews`],
-    ['Photos', totals.photos, `${totals.landmarks} landmark photos`],
-    ['Users', totals.users, 'signed up'],
-    ['Storage', `${Math.round(pct)}%`, `${storage.usedMb} / ${storage.limitMb} MB`],
-  ].map(([k, v, s]) => `<div class="card kpi"><small>${esc(k)}</small><b>${esc(v)}</b><em>${esc(s)}</em></div>`).join('');
+    ['Latest version', latest?.tag ?? '—', latest ? ago(latest.published_at) : '', 'releases'],
+    ['Surveys', totals.surveys, `${totals.surveyors} surveyors`, 'surveys'],
+    ['Points', totals.points, `${totals.interviews} interviews · map`, 'map'],
+    ['Photos', totals.photos, `${totals.landmarks} landmark photos`, 'photos'],
+    ['Users', totals.users, 'signed up', 'users'],
+    ['Storage', `${Math.round(pct)}%`, `${storage.usedMb} / ${storage.limitMb} MB`, 'backups'],
+  ].map(([k, v, s, to]) => `<div class="card kpi" data-goto="${to}" role="button" tabindex="0" title="Open ${esc(titles[to])}">
+      <small>${esc(k)}</small><b>${esc(v)}</b><em>${esc(s)}</em></div>`).join('');
+  $('kpis').querySelectorAll('[data-goto]').forEach((c) => {
+    c.addEventListener('click', () => goTo(c.dataset.goto));
+    c.addEventListener('keydown', (e) => { if (e.key === 'Enter') goTo(c.dataset.goto); });
+  });
 
   // Gauge
   const arc = $('gauge-arc');
@@ -386,3 +399,161 @@ async function start(session) {
 
 client.auth.onAuthStateChange((_e, session) => setTimeout(() => start(session), 0));
 client.auth.getSession().then(({ data: d }) => start(d.session));
+
+
+// ------------------------------------------------------------ map + photos
+
+// Survey rows for the map and gallery (same data the app's map uses).
+let mapRows = null;
+async function loadMapRows() {
+  if (mapRows) return mapRows;
+  const { data: rows, error } = await client.rpc('map_surveys');
+  if (error) throw new Error(error.message);
+  mapRows = rows || [];
+  return mapRows;
+}
+
+const topicOf = (q) => String(q).replace(/`/g, "'").trim().split(':')[0].trim();
+function cleanlinessOf(point) {
+  for (const [q, a] of Object.entries(point.surveyor_answers || {})) {
+    if (topicOf(q) === 'Visual Cleanliness') return a;
+  }
+  return null;
+}
+const cleanColor = (c) => ({ 'Very Clean': '#2e9e50', 'Mildly Dirty': '#d99a1b', 'Very Dirty': '#d1453b' }[c] || '#8a9a90');
+
+// Signed URLs for private photos (one request per batch), cached.
+const urlCache = new Map();
+async function signedUrls(paths) {
+  const todo = [...new Set(paths)].filter((p) => p && !urlCache.has(p));
+  for (let i = 0; i < todo.length; i += 100) {
+    const { data: res } = await client.storage.from('survey-photos').createSignedUrls(todo.slice(i, i + 100), 3600);
+    (res || []).forEach((r) => { if (r.signedUrl) urlCache.set(r.path, r.signedUrl); });
+  }
+  return paths.map((p) => urlCache.get(p));
+}
+
+let map = null;
+async function loadMap() {
+  if (!map) {
+    map = L.map('map', { zoomControl: true }).setView([22.5, 88.37], 12);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19, attribution: '&copy; OpenStreetMap contributors',
+    }).addTo(map);
+  }
+  setTimeout(() => map.invalidateSize(), 50);
+  if (map._loaded && map._cbLoaded) return;
+  try {
+    const rows = await loadMapRows();
+    const bounds = [];
+    let count = 0;
+    for (const s of rows) {
+      for (const p of s.survey_data?.points || []) {
+        if (p.latitude == null || p.longitude == null) continue;
+        const c = cleanlinessOf(p);
+        const m = L.circleMarker([p.latitude, p.longitude], {
+          radius: 8, color: '#fff', weight: 2, fillColor: cleanColor(c), fillOpacity: 0.95,
+        }).addTo(map);
+        const photo = (p.photos || [])[0]?.storage_path;
+        m.bindPopup(`<b>${esc(s.survey_id)} · Point ${esc(p.point_number)}</b><br>${esc(p.area || 'Unknown Area')}<br>
+          ${when(p.captured_at)}${p.accuracy_m != null ? ` · ±${Math.round(p.accuracy_m)} m` : ''}<br>
+          Cleanliness: ${esc(c || 'not rated')} · ${(p.photos || []).length} photos${photo ? '<div class="ph-slot">Loading photo…</div>' : ''}`);
+        if (photo) m.on('popupopen', async (e) => {
+          const [url] = await signedUrls([photo]);
+          const slot = e.popup.getElement()?.querySelector('.ph-slot');
+          if (slot && url) slot.outerHTML = `<img src="${url}" alt="">`;
+        });
+        bounds.push([p.latitude, p.longitude]);
+        count++;
+      }
+    }
+    if (bounds.length) map.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
+    $('map-title').textContent = `Survey map · ${count} points`;
+    map._cbLoaded = true;
+  } catch (e) {
+    $('map-title').textContent = `Survey map · could not load: ${e.message}`;
+  }
+}
+
+let photoItems = [];
+let photoShown = 0;
+let photoFiltered = [];
+async function loadPhotos() {
+  if (photoItems.length) return;
+  $('photo-grid').innerHTML = '<p class="empty">Loading…</p>';
+  try {
+    const rows = await loadMapRows();
+    for (const s of rows) {
+      for (const p of s.survey_data?.points || []) {
+        const add = (x, kind, n) => x?.storage_path && photoItems.push({
+          path: x.storage_path, kind, survey: s.survey_id, point: p.point_number, n,
+          area: p.area || '', date: p.captured_at,
+          clean: x.cleanliness || null,
+          caption: kind === 'landmark'
+            ? [x.name, x.type, x.cleanliness, (x.garbage_types || []).join(', ')].filter(Boolean).join(' · ')
+            : [x.cleanliness, (x.garbage_types || []).join(', ')].filter(Boolean).join(' · '),
+        });
+        (p.photos || []).forEach((x, i) => add(x, 'photo', x.photo_number ?? i + 1));
+        (p.landmarks || []).forEach((x, i) => add(x, 'landmark', x.landmark_number ?? i + 1));
+      }
+    }
+    $('photo-survey').innerHTML = '<option value="">All surveys</option>' +
+      [...new Set(photoItems.map((x) => x.survey))].map((id) => `<option>${esc(id)}</option>`).join('');
+    filterPhotos();
+  } catch (e) {
+    $('photo-grid').innerHTML = `<p class="empty">Could not load photos: ${esc(e.message)}</p>`;
+  }
+}
+
+function filterPhotos() {
+  const sv = $('photo-survey').value, kind = $('photo-kind').value, clean = $('photo-clean').value;
+  photoFiltered = photoItems.filter((x) => (!sv || x.survey === sv) && (!kind || x.kind === kind) &&
+    (!clean || (clean === 'none' ? !x.clean : x.clean === clean)));
+  photoShown = 0;
+  $('photo-grid').innerHTML = '';
+  $('photo-title').textContent = `Photos · ${photoFiltered.length}`;
+  showMorePhotos();
+}
+
+async function showMorePhotos() {
+  const batch = photoFiltered.slice(photoShown, photoShown + 60);
+  const start = photoShown;
+  photoShown += batch.length;
+  $('photo-more').hidden = photoShown >= photoFiltered.length;
+  if (!batch.length) {
+    if (!start) $('photo-grid').innerHTML = '<p class="empty">No photos match.</p>';
+    return;
+  }
+  const urls = await signedUrls(batch.map((x) => x.path));
+  $('photo-grid').insertAdjacentHTML('beforeend', batch.map((x, i) => `
+    <figure class="ph" data-i="${start + i}"><img loading="lazy" src="${urls[i] || ''}" alt="">
+      <figcaption><b>${esc(x.survey.slice(-6))} · P${esc(x.point)} · ${x.kind === 'landmark' ? 'Landmark' : 'Photo'} ${x.n}</b>
+      ${esc(x.area)}${x.caption ? `<br><span class="tag" style="background:${cleanColor(x.clean)}22;color:${cleanColor(x.clean)}">${esc(x.caption)}</span>` : ''}
+      </figcaption></figure>`).join(''));
+}
+
+let lbIndex = 0;
+async function openLightbox(i) {
+  lbIndex = Math.max(0, Math.min(i, photoFiltered.length - 1));
+  const x = photoFiltered[lbIndex];
+  const [url] = await signedUrls([x.path]);
+  $('lb-img').src = url || '';
+  $('lb-cap').textContent = `${x.survey} · Point ${x.point} · ${x.kind === 'landmark' ? 'Landmark' : 'Photo'} ${x.n} · ${x.area} · ${when(x.date)}${x.caption ? ` · ${x.caption}` : ''}`;
+  $('lightbox').hidden = false;
+}
+
+$('photo-grid').addEventListener('click', (e) => {
+  const f = e.target.closest('.ph');
+  if (f) openLightbox(Number(f.dataset.i));
+});
+$('photo-more').addEventListener('click', showMorePhotos);
+['photo-survey', 'photo-kind', 'photo-clean'].forEach((id) => $(id).addEventListener('change', filterPhotos));
+$('lb-close').addEventListener('click', () => { $('lightbox').hidden = true; });
+$('lb-prev').addEventListener('click', () => openLightbox(lbIndex - 1));
+$('lb-next').addEventListener('click', () => openLightbox(lbIndex + 1));
+document.addEventListener('keydown', (e) => {
+  if ($('lightbox').hidden) return;
+  if (e.key === 'Escape') $('lightbox').hidden = true;
+  if (e.key === 'ArrowLeft') openLightbox(lbIndex - 1);
+  if (e.key === 'ArrowRight') openLightbox(lbIndex + 1);
+});

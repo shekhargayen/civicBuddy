@@ -10,6 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
   <link rel="stylesheet" href="dashboard.css">
 </head>
 <body>
@@ -34,6 +35,8 @@
         <a href="#releases" data-tab="releases"><span>⬆</span>Releases</a>
         <a href="#backups" data-tab="backups"><span>☁</span>Backup &amp; checks</a>
         <a href="#surveys" data-tab="surveys"><span>▤</span>Surveys</a>
+        <a href="#map" data-tab="map"><span>⌖</span>Map</a>
+        <a href="#photos" data-tab="photos"><span>▦</span>Photos</a>
         <a href="#users" data-tab="users"><span>☺</span>Users</a>
       </nav>
       <div class="me">
@@ -145,6 +148,29 @@
         </div>
       </section>
 
+      <!-- MAP -->
+      <section class="tab" id="tab-map" hidden>
+        <div class="card map-card">
+          <div class="card-head"><h2 id="map-title">Survey map</h2>
+            <div class="levels"><span><i class="dot ok"></i>Very clean</span><span><i class="dot warn"></i>Mildly dirty</span><span><i class="dot bad"></i>Very dirty</span><span><i class="dot idle"></i>Not rated</span></div></div>
+          <div id="map"></div>
+        </div>
+      </section>
+
+      <!-- PHOTOS -->
+      <section class="tab" id="tab-photos" hidden>
+        <div class="card">
+          <div class="card-head"><h2 id="photo-title">Photos</h2>
+            <div class="filters">
+              <select id="photo-survey"><option value="">All surveys</option></select>
+              <select id="photo-kind"><option value="">Photos + landmarks</option><option value="photo">Garbage photos</option><option value="landmark">Landmark photos</option></select>
+              <select id="photo-clean"><option value="">Any cleanliness</option><option>Very Clean</option><option>Mildly Dirty</option><option>Very Dirty</option><option value="none">Not tagged</option></select>
+            </div></div>
+          <div id="photo-grid" class="photo-grid"></div>
+          <div class="more"><button class="btn ghost" id="photo-more" hidden>Load more</button></div>
+        </div>
+      </section>
+
       <!-- USERS -->
       <section class="tab" id="tab-users" hidden>
         <div class="card">
@@ -155,9 +181,17 @@
     </main>
   </div>
 
+  <div class="lightbox" id="lightbox" hidden>
+    <button class="icon-btn lb-close" id="lb-close" type="button">✕</button>
+    <button class="icon-btn lb-nav" id="lb-prev" type="button">‹</button>
+    <figure><img id="lb-img" alt=""><figcaption id="lb-cap"></figcaption></figure>
+    <button class="icon-btn lb-nav" id="lb-next" type="button">›</button>
+  </div>
+
   <div class="toast" id="toast" hidden></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
   <script src="dashboard.js"></script>
 </body>
 </html>
