@@ -562,7 +562,7 @@ async function followDryRun(startedAt) {
   catch (e) { report.dry = { ...report.dry, status: 'fail', detail: `Could not start: ${e.message}` }; renderReport(); return; }
   let runId = null;
   const t = Date.now();
-  while (Date.now() - t < 15 * 60e3 && $('report-dialog').open) {
+  while (Date.now() - t < 15 * 60e3) {
     await new Promise((r) => setTimeout(r, 5000));
     try {
       if (!runId) {
@@ -592,10 +592,18 @@ async function followDryRun(startedAt) {
   if (report.dry.status === 'run') { report.dry = { ...report.dry, status: 'warn', detail: 'Still running; see Workflows for the result' }; renderReport(); }
 }
 
+// The check keeps running when the window is closed; the button reopens it.
+let hcRunning = false;
+function hcButton() {
+  $('hc-run').textContent = hcRunning ? '🩺 Health check running… · View' : '🩺 Run health check';
+  $('hc-run').classList.toggle('running', hcRunning);
+  $('hc-view').hidden = hcRunning || !report;
+}
+
 $('hc-run').addEventListener('click', async () => {
-  const btn = $('hc-run');
-  btn.disabled = true;
-  $('report-body').innerHTML = '<p class="empty">Checking everything… this takes a few seconds.</p>';
+  if (hcRunning) { $('report-dialog').showModal(); return; }
+  hcRunning = true; hcButton();
+  $('report-body').innerHTML = '<p class="empty">Checking everything… this takes a few seconds. You can close this window; the check keeps running.</p>';
   $('rp-download').disabled = true;
   $('report-dialog').showModal();
   const startedAt = Date.now();
@@ -603,11 +611,13 @@ $('hc-run').addEventListener('click', async () => {
     const [server, mine] = await Promise.all([api('healthReport'), clientChecks()]);
     report = { ...server, clientChecks: mine, dry: null };
     renderReport();
-    followDryRun(startedAt);
+    await followDryRun(startedAt);
+    if (!$('report-dialog').open) toast('Health check finished. Tap "View last report" to see it.', 6000);
   } catch (e) {
     $('report-body').innerHTML = `<p class="empty">Could not run the health check: ${esc(e.message)}</p>`;
-  } finally { btn.disabled = false; }
+  } finally { hcRunning = false; hcButton(); }
 });
+$('hc-view').addEventListener('click', () => $('report-dialog').showModal());
 $('rp-close').addEventListener('click', () => $('report-dialog').close());
 $('rp-download').addEventListener('click', () => {
   const css = [...document.styleSheets].flatMap((sh) => { try { return [...sh.cssRules].map((r) => r.cssText); } catch { return []; } }).join('\n');

@@ -73,7 +73,10 @@
         <div class="card health-cta">
           <div><h2>System health check</h2>
             <p class="muted small">Checks Supabase, storage, backups, every workflow, the app release and the website, starts a backup dry run, and builds a full report.</p></div>
-          <button class="btn primary" id="hc-run" type="button">🩺 Run health check</button>
+          <div class="btn-row" style="margin:0">
+            <button class="btn ghost" id="hc-view" type="button" hidden>View last report</button>
+            <button class="btn primary" id="hc-run" type="button">🩺 Run health check</button>
+          </div>
         </div>
         <div class="grid kpis" id="kpis"></div>
         <div class="grid two">

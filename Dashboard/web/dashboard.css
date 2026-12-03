@@ -331,3 +331,4 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .rp-check small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .rp-check em { color: var(--muted); font-style: normal; font-size: 11.5px; text-align: right; }
 @media (max-width: 560px) { .rp-check { grid-template-columns: auto 1fr auto; } .rp-check em { display: none; } }
+#hc-run.running { background: var(--info); }
