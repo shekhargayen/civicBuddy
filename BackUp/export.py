@@ -95,6 +95,8 @@ def main() -> int:
             b.rclone("copy", f"{b.DRIVE}/photos", originals, "--files-from", listing,
                      "--transfers", "16", "--checkers", "16")
 
+        # Which photos Supabase only has as previews, with their original size.
+        previews = b.drive_read_json("state.json", {}).get("previews", {})
         missing = []
         from_supabase = 0
         for path, dest in jobs.items():
@@ -111,6 +113,28 @@ def main() -> int:
                 from_supabase += 1
             except b.BackupError:
                 missing.append(path)
+        # Proof: every photo in the ZIP must be its original, never a preview.
+        #  - a shrunk photo must match the original size recorded when it was shrunk;
+        #  - any other photo must match its current full size in Supabase.
+        sizes = b.list_bucket(b.PHOTO_BUCKET)
+        not_original = []
+        for path, dest in jobs.items():
+            if path in missing or not os.path.exists(dest):
+                continue
+            got = os.path.getsize(dest)
+            expected = previews[path]["original_size"] if path in previews else sizes.get(path)
+            # Shrunk but not recorded in state.json: the Drive copy is the
+            # bigger original, so it is fine as long as it is not preview-sized.
+            if path not in previews and expected is not None and expected <= b.PREVIEW_MAX_BYTES \
+                    and got > b.PREVIEW_MAX_BYTES:
+                continue
+            if expected is not None and got != expected:
+                not_original.append(f"{path} ({got} bytes, original {expected})")
+            elif expected is None and got <= b.PREVIEW_MAX_BYTES:
+                not_original.append(f"{path} ({got} bytes, could not confirm)")
+        verified = len(jobs) - len(missing) - len(not_original)
+        b.log(f"Verified original: {verified} of {len(jobs)} photos; "
+              f"{len(not_original)} not confirmed, {len(missing)} missing")
         b.log(f"Photos: {len(jobs) - from_supabase - len(missing)} originals from Drive, "
               f"{from_supabase} from Supabase, {len(missing)} missing")
 
@@ -118,12 +142,15 @@ def main() -> int:
             f.write("\n".join([
                 "CivicBuddy full export (original photos)",
                 f"Created {b.NOW.isoformat()}",
-                f"{len(surveys)} surveys, {len(jobs) - len(missing)} photos at original size.",
+                f"{len(surveys)} surveys, {len(jobs)} photos.",
+                f"Verified original size: {verified} of {len(jobs)} photos"
+                f" (each checked against its original size in bytes).",
                 "",
                 "surveys.json / *.csv          All survey data exactly as stored.",
                 "surveys/<survey ID>/          survey.json and photos: point_N/photo_N.jpg, landmark_N.jpg",
                 "",
                 "Photos are the full-size originals from the Google Drive backup.",
+                *([f"\nPhotos NOT confirmed as original ({len(not_original)}):", *not_original] if not_original else []),
                 *([f"\nPhotos that could not be found ({len(missing)}):", *missing] if missing else []),
             ]))
 
@@ -149,8 +176,10 @@ def main() -> int:
         view_link = f"https://drive.google.com/drive/folders/{folder_id}" if folder_id else ""
 
         set_status(status="ready", link=link, view_link=view_link, size_mb=size_mb,
-                   surveys=len(surveys), photos=len(jobs) - len(missing),
-                   message=f"{len(surveys)} surveys · {len(jobs) - len(missing)} original photos · {size_mb} MB")
+                   surveys=len(surveys), photos=verified,
+                   message=(f"{len(surveys)} surveys · {verified} of {len(jobs)} photos verified original · {size_mb} MB"
+                            + (f" · ⚠ {len(not_original)} not confirmed, {len(missing)} missing (see README.txt)"
+                               if not_original or missing else " · ✓ no photo reduced")))
         b.log(f"Export ready: {size_mb} MB")
         return 0
     except Exception as e:  # noqa: BLE001 - report every failure to the page

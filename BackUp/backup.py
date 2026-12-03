@@ -353,8 +353,12 @@ def backup_photos(supabase_photos: dict, state: dict, work: str) -> int:
     """Copies photos missing from Drive (or changed ones). Never deletes."""
     previews = state.setdefault("previews", {})
     in_drive = drive_files("photos")
+    # Never let a preview overwrite a bigger original already in Drive, even
+    # if state.json was lost: a changed photo is only re-copied when the
+    # Supabase file is NOT preview-sized or is larger than the Drive copy.
     todo = [p for p, size in supabase_photos.items()
-            if p not in in_drive or (in_drive[p] != size and p not in previews)]
+            if p not in in_drive or (in_drive[p] != size and p not in previews
+                                     and (size > PREVIEW_MAX_BYTES or size > in_drive[p]))]
     log(f"Photos: {len(supabase_photos)} in Supabase, {len(in_drive)} in Drive, "
         f"{len(todo)} to copy")
     if not todo:
