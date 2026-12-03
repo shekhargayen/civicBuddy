@@ -94,17 +94,22 @@ function showTab(name) {
   if (name === 'workflows') loadWorkflows();
 }
 
+// Each section has its own address (#map, #photos, …); the browser's Back
+// and Forward buttons move between sections instead of leaving the dashboard.
 function goTo(name) {
-  history.replaceState(null, '', `#${name}`);
+  if (location.hash.slice(1) !== name) history.pushState(null, '', `#${name}`);
   showTab(name);
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 document.querySelectorAll('[data-tab]').forEach((a) => a.addEventListener('click', (e) => {
   e.preventDefault();
-  history.replaceState(null, '', `#${a.dataset.tab}`);
-  showTab(a.dataset.tab);
+  goTo(a.dataset.tab);
 }));
+
+window.addEventListener('popstate', () => {
+  if (!$('shell').hidden) showTab(location.hash.slice(1));
+});
 
 // ------------------------------------------------------------ render
 
