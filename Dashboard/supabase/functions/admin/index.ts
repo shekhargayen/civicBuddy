@@ -319,9 +319,10 @@ Deno.serve(async (req) => {
     // survey data directly with their own sign-in.
     if (role === "viewer") {
       if (action === "overview") {
-        const [releases, releaseRuns] = await Promise.all([
+        const [releases, releaseRuns, backupRuns] = await Promise.all([
           gh("/releases?per_page=10"),
           gh("/actions/workflows/dart.yml/runs?per_page=10"),
+          gh("/actions/workflows/backup.yml/runs?per_page=10"),
         ]);
         return json({
           role,
@@ -330,6 +331,8 @@ Deno.serve(async (req) => {
             body: r.body, downloads: (r.assets ?? []).reduce((s: number, a: any) => s + a.download_count, 0),
           })),
           releaseWorkflow: (releaseRuns?.workflow_runs ?? []).map(runView),
+          // Read-only, for the Live jobs card.
+          backupWorkflow: (backupRuns?.workflow_runs ?? []).map(runView),
         });
       }
       if (action !== "runJobs") return json({ error: "Viewers can only see Map, Photos and Releases" }, 403);

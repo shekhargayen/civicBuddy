@@ -176,7 +176,7 @@ function renderOverview() {
 }
 
 function renderLive() {
-  const live = [...data.backupWorkflow, ...data.releaseWorkflow].filter((r) => r.status !== 'completed');
+  const live = [...(data.backupWorkflow || []), ...(data.releaseWorkflow || [])].filter((r) => r.status !== 'completed');
   $('live-card').hidden = !live.length;
   if (!live.length) return;
   $('live-count').textContent = `${live.length} running`;
@@ -312,12 +312,13 @@ async function load() {
   $('updated').textContent = 'Loading…';
   try {
     data = await api('overview');
-    if (role !== 'viewer') { renderOverview(); renderBackups(); renderLive(); }
+    if (role !== 'viewer') { renderOverview(); renderBackups(); }
+    renderLive();
     renderReleases();
     $('updated').textContent = `Updated ${new Date().toLocaleTimeString()}` + $('updated').textContent.replace(/^Loading…/, '');
     // Refresh while something is running.
     clearTimeout(pollTimer);
-    const running = [...data.backupWorkflow, ...data.releaseWorkflow].some((r) => r.status !== 'completed');
+    const running = [...(data.backupWorkflow || []), ...(data.releaseWorkflow || [])].some((r) => r.status !== 'completed');
     if (running) pollTimer = setTimeout(load, 10000);
   } catch (e) {
     $('updated').textContent = `Could not load: ${e.message}`;
@@ -420,10 +421,11 @@ async function start(session) {
   $('release-admin-only').closest('.card').hidden = role === 'viewer';
   $('me-email').textContent = `${u.email || ''}${role === 'viewer' ? ' · viewer' : role === 'owner' ? ' · owner' : ''}`;
   $('gate').hidden = true; $('shell').hidden = false;
-  if (role !== 'viewer') { renderOverview(); renderBackups(); renderLive(); }
+  if (role !== 'viewer') { renderOverview(); renderBackups(); }
+  renderLive();
   renderReleases();
   $('updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
-  if ([...data.backupWorkflow, ...data.releaseWorkflow].some((r) => r.status !== 'completed')) pollTimer = setTimeout(load, 10000);
+  if ([...(data.backupWorkflow || []), ...(data.releaseWorkflow || [])].some((r) => r.status !== 'completed')) pollTimer = setTimeout(load, 10000);
   showTab(location.hash.slice(1));
 }
 
