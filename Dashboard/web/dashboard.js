@@ -74,7 +74,7 @@ function nextSunday() {
 
 // ------------------------------------------------------------ tabs
 
-const titles = { overview: 'Overview', releases: 'Releases', backups: 'Backup & checks', surveys: 'Surveys', map: 'Survey map', photos: 'Photos', users: 'Users' };
+const titles = { overview: 'Overview', releases: 'Releases', backups: 'Backup & checks', surveys: 'Surveys', map: 'Survey map', photos: 'Photos', users: 'Users', admins: 'Admins' };
 
 function showTab(name) {
   if (!titles[name]) name = 'overview';
@@ -83,6 +83,7 @@ function showTab(name) {
   $('page-title').textContent = titles[name];
   if (name === 'surveys' && !surveys.length) loadSurveys();
   if (name === 'users') loadUsers();
+  if (name === 'admins') loadAdmins();
   if (name === 'map') loadMap();
   if (name === 'photos') loadPhotos();
 }
@@ -556,4 +557,41 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') $('lightbox').hidden = true;
   if (e.key === 'ArrowLeft') openLightbox(lbIndex - 1);
   if (e.key === 'ArrowRight') openLightbox(lbIndex + 1);
+});
+
+
+// ------------------------------------------------------------ admins
+
+async function loadAdmins() {
+  $('admin-table').innerHTML = '<tr><td class="empty">Loading…</td></tr>';
+  try {
+    const admins = await api('listAdmins');
+    $('admin-table').innerHTML = `<thead><tr><th>Email</th><th>Role</th><th>Added</th><th>Added by</th><th></th></tr></thead><tbody>` +
+      admins.map((a) => `<tr><td><b>${esc(a.email)}</b></td>
+        <td><span class="pill ${a.owner ? 'info' : 'ok'}">${a.owner ? 'Owner' : 'Admin'}</span></td>
+        <td>${a.owner ? '—' : when(a.added_at)}</td><td class="small muted">${esc(a.added_by || (a.owner ? 'ADMIN_EMAILS secret' : ''))}</td>
+        <td>${a.owner ? '' : `<button class="btn danger" data-rm="${esc(a.email)}">Remove</button>`}</td></tr>`).join('') + '</tbody>';
+    document.querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm(`Remove ${b.dataset.rm} from the dashboard admins?`)) return;
+      b.disabled = true;
+      try { await api('removeAdmin', { email: b.dataset.rm }); toast(`Removed ${b.dataset.rm}.`); loadAdmins(); }
+      catch (e) { toast(e.message); b.disabled = false; }
+    }));
+  } catch (e) {
+    $('admin-table').innerHTML = `<tr><td class="empty">${esc(e.message)}</td></tr>`;
+  }
+}
+
+$('admin-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const email = $('admin-email').value.trim();
+  const btn = e.target.querySelector('button');
+  btn.disabled = true;
+  try {
+    await api('addAdmin', { email });
+    toast(`${email} can now open the dashboard.`);
+    $('admin-email').value = '';
+    loadAdmins();
+  } catch (err) { toast(err.message); }
+  finally { btn.disabled = false; }
 });

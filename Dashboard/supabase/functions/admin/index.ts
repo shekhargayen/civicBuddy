@@ -263,6 +263,33 @@ async function setBanned(admin: any, userId: string, banned: boolean, selfId: st
   return { userId, banned };
 }
 
+async function listAdmins(admin: any, owners: string[]) {
+  const { data, error } = await admin.from("dashboard_admins").select("*").order("added_at");
+  if (error) throw new Error(error.message);
+  return [
+    ...owners.map((email) => ({ email, owner: true })),
+    ...(data ?? []).filter((a: any) => !owners.includes(a.email))
+      .map((a: any) => ({ ...a, owner: false })),
+  ];
+}
+
+async function addAdmin(admin: any, email: string, by: string) {
+  email = email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Enter a valid email address");
+  const { error } = await admin.from("dashboard_admins").upsert({ email, added_by: by });
+  if (error) throw new Error(error.message);
+  return { added: email };
+}
+
+async function removeAdmin(admin: any, email: string, owners: string[], self: string) {
+  email = email.trim().toLowerCase();
+  if (owners.includes(email)) throw new Error("Owners (ADMIN_EMAILS secret) cannot be removed here");
+  if (email === self) throw new Error("You cannot remove yourself");
+  const { error } = await admin.from("dashboard_admins").delete().eq("email", email);
+  if (error) throw new Error(error.message);
+  return { removed: email };
+}
+
 // ---------------------------------------------------------------- server
 
 Deno.serve(async (req) => {
@@ -273,12 +300,17 @@ Deno.serve(async (req) => {
       global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } },
     });
     const { data: { user } } = await userClient.auth.getUser();
-    const admins = env("ADMIN_EMAILS").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
-    if (!user?.email || !admins.includes(user.email.toLowerCase())) {
-      return json({ error: "Not an admin" }, 403);
-    }
-
+    // Owners come from the ADMIN_EMAILS secret; more admins can be added in
+    // the dashboard (dashboard_admins table).
+    const owners = env("ADMIN_EMAILS").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
     const admin = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"));
+    const email = user?.email?.toLowerCase() ?? "";
+    let allowed = !!email && owners.includes(email);
+    if (email && !allowed) {
+      const { data } = await admin.from("dashboard_admins").select("email").eq("email", email).maybeSingle();
+      allowed = !!data;
+    }
+    if (!allowed) return json({ error: "Not an admin" }, 403);
     const { action, ...p } = await req.json();
 
     switch (action) {
@@ -290,6 +322,9 @@ Deno.serve(async (req) => {
       case "listSurveys": return json(await listSurveys(admin));
       case "deleteSurvey": return json(await deleteSurvey(admin, Number(p.id)));
       case "listUsers": return json(await listUsers(admin));
+      case "listAdmins": return json(await listAdmins(admin, owners));
+      case "addAdmin": return json(await addAdmin(admin, String(p.email ?? ""), email));
+      case "removeAdmin": return json(await removeAdmin(admin, String(p.email ?? ""), owners, email));
       case "setBanned": return json(await setBanned(admin, String(p.userId), !!p.banned, user.id));
       default: return json({ error: `Unknown action ${action}` }, 400);
     }

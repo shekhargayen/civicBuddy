@@ -36,3 +36,12 @@ as $$
 $$;
 revoke all on function public.storage_usage() from public, anon, authenticated;
 grant execute on function public.storage_usage() to service_role;
+
+-- 3. Extra dashboard admins added from the dashboard's Admins section
+--    (owners in the ADMIN_EMAILS secret are always admins). Service role only.
+create table if not exists public.dashboard_admins (
+  email text primary key,
+  added_by text,
+  added_at timestamptz not null default now()
+);
+alter table public.dashboard_admins enable row level security;
