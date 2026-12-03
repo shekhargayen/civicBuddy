@@ -176,14 +176,39 @@ function renderOverview() {
   if (lastBackup) $('updated').textContent += ` · last full backup ${ago(lastBackup.run_at)}`;
 }
 
-function renderLive() {
-  const live = [...(data.backupWorkflow || []), ...(data.releaseWorkflow || [])].filter((r) => r.status !== 'completed');
+// Live jobs: checks GitHub every few seconds (faster while something runs),
+// so a push, release or backup shows up without reloading the page.
+let liveKey = null;
+let liveTimer = null;
+let liveCount = 0;
+function renderLive(live) {
+  if (!live) live = [...(data?.backupWorkflow || []), ...(data?.releaseWorkflow || [])].filter((r) => r.status !== 'completed');
+  const key = live.map((r) => `${r.id}:${r.status}`).sort().join(',');
+  if (key === liveKey) return;
+  liveKey = key;
   $('live-card').hidden = !live.length;
   if (!live.length) return;
   $('live-count').textContent = `${live.length} running`;
   runList($('live-runs'), live);
   $('live-runs').querySelectorAll('.run').forEach((run) => toggleSteps(run));
 }
+
+async function pollLive() {
+  clearTimeout(liveTimer);
+  if (!document.hidden && !$('shell').hidden) {
+    try {
+      const live = await api('live');
+      renderLive(live);
+      // A job just finished: refresh the rest of the page.
+      if (live.length < liveCount) { load(); if (!$('tab-workflows').hidden) loadWorkflows(); }
+      // A job just started: show it on the Workflows page too.
+      if (live.length > liveCount && !$('tab-workflows').hidden) loadWorkflows();
+      liveCount = live.length;
+    } catch { /* try again next time */ }
+  }
+  liveTimer = setTimeout(pollLive, liveCount ? 5000 : 15000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pollLive(); });
 
 function runList(el, runs) {
   el.innerHTML = runs.length ? runs.map((r) => {
@@ -212,7 +237,7 @@ async function toggleSteps(run, force = false) {
         <span>${esc(s.name)}</span><em>${duration(s.started_at, s.completed_at)}</em></div>`;
     }).join('')).join('') || '<div class="step muted">No steps yet.</div>';
     // Keep refreshing while it runs.
-    if (jobs.some((j) => j.status !== 'completed')) setTimeout(() => toggleSteps(run, true), 5000);
+    if (jobs.some((j) => j.status !== 'completed') && run.isConnected) setTimeout(() => { if (run.isConnected) toggleSteps(run, true); }, 5000);
   } catch (e) {
     box.innerHTML = `<div class="step muted">${esc(e.message)}</div>`;
   }
@@ -475,7 +500,6 @@ async function load() {
   try {
     data = await api('overview');
     if (role !== 'viewer') { renderOverview(); renderBackups(); }
-    renderLive();
     renderReleases();
     $('updated').textContent = `Updated ${new Date().toLocaleTimeString()}` + $('updated').textContent.replace(/^Loading…/, '');
     // Refresh while something is running.
@@ -585,7 +609,7 @@ async function start(session) {
   $('me-email').textContent = `${u.email || ''}${role === 'viewer' ? ' · viewer' : role === 'owner' ? ' · owner' : ''}`;
   $('gate').hidden = true; $('shell').hidden = false;
   if (role !== 'viewer') { renderOverview(); renderBackups(); }
-  renderLive();
+  pollLive();
   renderReleases();
   $('updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
   if ([...(data.backupWorkflow || []), ...(data.releaseWorkflow || [])].some((r) => r.status !== 'completed')) pollTimer = setTimeout(load, 10000);

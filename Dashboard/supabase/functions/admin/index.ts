@@ -122,6 +122,14 @@ async function overview(admin: any) {
   };
 }
 
+// Runs that are queued or running right now, in any workflow (Live jobs).
+async function liveRuns() {
+  const [running, queued, waiting] = await Promise.all(
+    ["in_progress", "queued", "waiting"].map((st) => gh(`/actions/runs?status=${st}&per_page=20`).catch(() => null)),
+  );
+  return [running, queued, waiting].flatMap((r) => r?.workflow_runs ?? []).map(runView);
+}
+
 // Reads a workflow file: its jobs (with "needs" for the graph) and, when it
 // can be started by hand, its workflow_dispatch inputs.
 function parseWorkflow(text: string) {
@@ -407,6 +415,7 @@ Deno.serve(async (req) => {
           backupWorkflow: (backupRuns?.workflow_runs ?? []).map(runView),
         });
       }
+      if (action === "live") return json(await liveRuns());
       if (action !== "runJobs") return json({ error: "Viewers can only see Map, Photos and Releases" }, 403);
     }
 
@@ -414,6 +423,7 @@ Deno.serve(async (req) => {
       case "overview": return json({ role, ...(await overview(admin)) });
       case "runJobs": return json(await runJobs(Number(p.runId)));
       case "workflows": return json(await workflows());
+      case "live": return json(await liveRuns());
       case "dispatch": return json(await dispatchWorkflow(Number(p.workflowId), p.inputs ?? {}));
       case "runBackup": return json(await runBackup(p.mode, !!p.dryRun));
       case "setFreeSpace": return json(await setFreeSpace(!!p.on));
