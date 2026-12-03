@@ -38,7 +38,7 @@
         <a href="#map" data-tab="map"><span>⌖</span>Map</a>
         <a href="#photos" data-tab="photos"><span>▦</span>Photos</a>
         <a href="#users" data-tab="users"><span>☺</span>Users</a>
-        <a href="#admins" data-tab="admins"><span>⚿</span>Admins</a>
+        <a href="#admins" data-tab="admins"><span>⚿</span>Access</a>
       </nav>
       <div class="me">
         <img id="me-photo" alt="" width="32" height="32" hidden>
@@ -97,11 +97,13 @@
       <section class="tab" id="tab-releases" hidden>
         <div class="card">
           <div class="card-head"><h2>Release a new version</h2></div>
+          <div id="release-admin-only">
           <form class="inline-form" id="release-form">
             <label>New version <input id="release-version" placeholder="1.8.28" pattern="\d+\.\d+\.\d+" required></label>
             <button class="btn primary" type="submit">Release</button>
           </form>
           <p class="muted small">Bumps the version on <code>main</code>; GitHub Actions then builds, signs and publishes the APK and sends the update notification. Pull <code>main</code> on your Mac afterwards.</p>
+          </div>
         </div>
         <div class="card">
           <div class="card-head"><h2>Build pipeline</h2><span class="muted small">GitHub Actions · Flutter workflow</span></div>
@@ -182,15 +184,21 @@
       <!-- ADMINS -->
       <section class="tab" id="tab-admins" hidden>
         <div class="card">
-          <div class="card-head"><h2>Add a dashboard admin</h2></div>
+          <div class="card-head"><h2>Give dashboard access</h2></div>
           <form class="inline-form" id="admin-form">
             <label>Google email <input type="email" id="admin-email" placeholder="name@gmail.com" required></label>
-            <button class="btn primary" type="submit">Add admin</button>
+            <label>Role
+              <select id="admin-role">
+                <option value="viewer">Viewer: Map, Photos, Releases (read-only)</option>
+                <option value="admin">Admin: everything</option>
+              </select>
+            </label>
+            <button class="btn primary" type="submit">Add user</button>
           </form>
-          <p class="muted small">They sign in at this page with that Google account and get the same full access as you (releases, backups, deleting surveys, blocking users). Add only people you trust.</p>
+          <p class="muted small">They sign in at this page with that Google account. <b>Viewers</b> only see the map, photos and releases. <b>Admins</b> get full access (releases, backups, deleting surveys, blocking users, managing access); add only people you trust. Adding an existing email changes its role.</p>
         </div>
         <div class="card">
-          <div class="card-head"><h2>Admins</h2></div>
+          <div class="card-head"><h2>People with access</h2></div>
           <div class="table-wrap"><table id="admin-table"></table></div>
         </div>
       </section>

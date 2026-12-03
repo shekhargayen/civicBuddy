@@ -273,10 +273,11 @@ async function listAdmins(admin: any, owners: string[]) {
   ];
 }
 
-async function addAdmin(admin: any, email: string, by: string) {
+async function addAdmin(admin: any, email: string, by: string, role: string) {
   email = email.trim().toLowerCase();
+  if (!["admin", "viewer"].includes(role)) throw new Error("Role must be admin or viewer");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Enter a valid email address");
-  const { error } = await admin.from("dashboard_admins").upsert({ email, added_by: by });
+  const { error } = await admin.from("dashboard_admins").upsert({ email, added_by: by, role });
   if (error) throw new Error(error.message);
   return { added: email };
 }
@@ -305,16 +306,37 @@ Deno.serve(async (req) => {
     const owners = env("ADMIN_EMAILS").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
     const admin = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"));
     const email = user?.email?.toLowerCase() ?? "";
-    let allowed = !!email && owners.includes(email);
-    if (email && !allowed) {
-      const { data } = await admin.from("dashboard_admins").select("email").eq("email", email).maybeSingle();
-      allowed = !!data;
+    // Role: owner / admin (everything) or viewer (Map, Photos, Releases).
+    let role: string | null = email && owners.includes(email) ? "owner" : null;
+    if (email && !role) {
+      const { data } = await admin.from("dashboard_admins").select("role").eq("email", email).maybeSingle();
+      role = data?.role ?? null;
     }
-    if (!allowed) return json({ error: "Not an admin" }, 403);
+    if (!role) return json({ error: "Not an admin" }, 403);
     const { action, ...p } = await req.json();
 
+    // Viewers: read-only releases (+ build steps); Map and Photos read
+    // survey data directly with their own sign-in.
+    if (role === "viewer") {
+      if (action === "overview") {
+        const [releases, releaseRuns] = await Promise.all([
+          gh("/releases?per_page=10"),
+          gh("/actions/workflows/dart.yml/runs?per_page=10"),
+        ]);
+        return json({
+          role,
+          releases: (releases ?? []).map((r: any) => ({
+            tag: r.tag_name, name: r.name, published_at: r.published_at, url: r.html_url,
+            body: r.body, downloads: (r.assets ?? []).reduce((s: number, a: any) => s + a.download_count, 0),
+          })),
+          releaseWorkflow: (releaseRuns?.workflow_runs ?? []).map(runView),
+        });
+      }
+      if (action !== "runJobs") return json({ error: "Viewers can only see Map, Photos and Releases" }, 403);
+    }
+
     switch (action) {
-      case "overview": return json(await overview(admin));
+      case "overview": return json({ role, ...(await overview(admin)) });
       case "runJobs": return json(await runJobs(Number(p.runId)));
       case "runBackup": return json(await runBackup(p.mode, !!p.dryRun));
       case "setFreeSpace": return json(await setFreeSpace(!!p.on));
@@ -323,7 +345,7 @@ Deno.serve(async (req) => {
       case "deleteSurvey": return json(await deleteSurvey(admin, Number(p.id)));
       case "listUsers": return json(await listUsers(admin));
       case "listAdmins": return json(await listAdmins(admin, owners));
-      case "addAdmin": return json(await addAdmin(admin, String(p.email ?? ""), email));
+      case "addAdmin": return json(await addAdmin(admin, String(p.email ?? ""), email, String(p.role ?? "admin")));
       case "removeAdmin": return json(await removeAdmin(admin, String(p.email ?? ""), owners, email));
       case "setBanned": return json(await setBanned(admin, String(p.userId), !!p.banned, user.id));
       default: return json({ error: `Unknown action ${action}` }, 400);

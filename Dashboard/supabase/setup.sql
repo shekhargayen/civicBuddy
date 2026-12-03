@@ -45,3 +45,9 @@ create table if not exists public.dashboard_admins (
   added_at timestamptz not null default now()
 );
 alter table public.dashboard_admins enable row level security;
+
+-- 4. Roles for added users: admin (everything) or viewer (Map, Photos,
+--    Releases; read-only).
+alter table public.dashboard_admins
+  add column if not exists role text not null default 'admin'
+  check (role in ('admin', 'viewer'));

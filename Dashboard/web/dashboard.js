@@ -74,10 +74,15 @@ function nextSunday() {
 
 // ------------------------------------------------------------ tabs
 
-const titles = { overview: 'Overview', releases: 'Releases', backups: 'Backup & checks', surveys: 'Surveys', map: 'Survey map', photos: 'Photos', users: 'Users', admins: 'Admins' };
+const titles = { overview: 'Overview', releases: 'Releases', backups: 'Backup & checks', surveys: 'Surveys', map: 'Survey map', photos: 'Photos', users: 'Users', admins: 'Access' };
+
+// Tabs a viewer may open; admins and owners see all.
+const VIEWER_TABS = ['map', 'photos', 'releases'];
+let role = 'admin';
+const canSee = (name) => role !== 'viewer' || VIEWER_TABS.includes(name);
 
 function showTab(name) {
-  if (!titles[name]) name = 'overview';
+  if (!titles[name] || !canSee(name)) name = role === 'viewer' ? 'map' : 'overview';
   for (const t of Object.keys(titles)) $(`tab-${t}`).hidden = t !== name;
   document.querySelectorAll('.side nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === name));
   $('page-title').textContent = titles[name];
@@ -298,9 +303,8 @@ async function load() {
   $('updated').textContent = 'Loading…';
   try {
     data = await api('overview');
-    renderOverview();
+    if (role !== 'viewer') { renderOverview(); renderBackups(); }
     renderReleases();
-    renderBackups();
     $('updated').textContent = `Updated ${new Date().toLocaleTimeString()}` + $('updated').textContent.replace(/^Loading…/, '');
     // Refresh while something is running.
     clearTimeout(pollTimer);
@@ -392,8 +396,14 @@ async function start(session) {
     $('sign-in').hidden = true; $('gate-sign-out').hidden = false;
     return;
   }
+  role = data.role || 'admin';
+  // Viewers: only Map, Photos and Releases, no controls.
+  document.querySelectorAll('.side nav a').forEach((a) => { a.hidden = !canSee(a.dataset.tab); });
+  $('release-admin-only').closest('.card').hidden = role === 'viewer';
+  $('me-email').textContent = `${u.email || ''}${role === 'viewer' ? ' · viewer' : role === 'owner' ? ' · owner' : ''}`;
   $('gate').hidden = true; $('shell').hidden = false;
-  renderOverview(); renderReleases(); renderBackups();
+  if (role !== 'viewer') { renderOverview(); renderBackups(); }
+  renderReleases();
   $('updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
   showTab(location.hash.slice(1));
 }
@@ -568,7 +578,7 @@ async function loadAdmins() {
     const admins = await api('listAdmins');
     $('admin-table').innerHTML = `<thead><tr><th>Email</th><th>Role</th><th>Added</th><th>Added by</th><th></th></tr></thead><tbody>` +
       admins.map((a) => `<tr><td><b>${esc(a.email)}</b></td>
-        <td><span class="pill ${a.owner ? 'info' : 'ok'}">${a.owner ? 'Owner' : 'Admin'}</span></td>
+        <td><span class="pill ${a.owner ? 'info' : a.role === 'viewer' ? 'warn' : 'ok'}">${a.owner ? 'Owner' : a.role === 'viewer' ? 'Viewer' : 'Admin'}</span></td>
         <td>${a.owner ? '—' : when(a.added_at)}</td><td class="small muted">${esc(a.added_by || (a.owner ? 'ADMIN_EMAILS secret' : ''))}</td>
         <td>${a.owner ? '' : `<button class="btn danger" data-rm="${esc(a.email)}">Remove</button>`}</td></tr>`).join('') + '</tbody>';
     document.querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', async () => {
@@ -588,8 +598,9 @@ $('admin-form').addEventListener('submit', async (e) => {
   const btn = e.target.querySelector('button');
   btn.disabled = true;
   try {
-    await api('addAdmin', { email });
-    toast(`${email} can now open the dashboard.`);
+    const r = $('admin-role').value;
+    await api('addAdmin', { email, role: r });
+    toast(`${email} added as ${r === 'viewer' ? 'viewer (Map, Photos, Releases)' : 'admin (everything)'}.`);
     $('admin-email').value = '';
     loadAdmins();
   } catch (err) { toast(err.message); }
