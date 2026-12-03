@@ -213,3 +213,6 @@ select { font: inherit; color: var(--ink); background: var(--surface-2); border:
 .lightbox figcaption { color: #eee; margin-top: 10px; font-size: 13.5px; }
 .lb-close { position: absolute; top: 16px; right: 16px; }
 .lb-nav { font-size: 26px; flex: none; }
+
+a.btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+.gate-card a.btn { width: 100%; margin-top: 8px; }
