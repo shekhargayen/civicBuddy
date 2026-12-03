@@ -70,6 +70,11 @@
 
       <!-- OVERVIEW -->
       <section class="tab" id="tab-overview">
+        <div class="card health-cta">
+          <div><h2>System health check</h2>
+            <p class="muted small">Checks Supabase, storage, backups, every workflow, the app release and the website, starts a backup dry run, and builds a full report.</p></div>
+          <button class="btn primary" id="hc-run" type="button">🩺 Run health check</button>
+        </div>
         <div class="grid kpis" id="kpis"></div>
         <div class="grid two">
           <div class="card">
@@ -236,6 +241,17 @@
         <button class="btn primary" type="submit" id="rd-run">Run workflow</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog class="report-dialog" id="report-dialog">
+    <div class="rp-head">
+      <h2>CivicBuddy health report</h2>
+      <div class="rp-actions">
+        <button class="btn ghost" type="button" id="rp-download" disabled>⬇ Download</button>
+        <button class="icon-btn" type="button" id="rp-close" title="Close">✕</button>
+      </div>
+    </div>
+    <div id="report-body"></div>
   </dialog>
 
   <div class="toast" id="toast" hidden></div>

@@ -494,6 +494,132 @@ function openRunDialog(w) {
 }
 $('rd-cancel').addEventListener('click', () => $('run-dialog').close());
 
+// ------------------------------------------------------------ health report
+
+let report = null;
+const HC_ICON = { ok: ['ok', '✓', 'Healthy'], warn: ['warn', '!', 'Warning'], fail: ['bad', '✕', 'Failed'], run: ['info', '●', 'Running'] };
+
+function renderReport() {
+  const r = report;
+  const all = [...r.checks, ...r.clientChecks, r.dry].filter(Boolean);
+  const n = (st) => all.filter((c) => c.status === st).length;
+  const t = r.stats?.totals, st = r.stats?.storage;
+  const stat = (k, v, sub = '') => `<div class="rp-stat"><small>${esc(k)}</small><b>${esc(v)}</b>${sub ? `<em>${esc(sub)}</em>` : ''}</div>`;
+  const groups = [...new Set(all.map((c) => c.group))];
+  const overall = n('fail') ? 'bad' : n('warn') ? 'warn' : n('run') ? 'info' : 'ok';
+  $('report-body').innerHTML = `
+    <div class="rp-overall ${overall}">
+      <b>${overall === 'ok' ? '✓ Everything is healthy' : overall === 'bad' ? '✕ Some checks failed' : overall === 'warn' ? '! Working, with warnings' : '● Checks still running…'}</b>
+      <span>${n('ok')} healthy · ${n('warn')} warnings · ${n('fail')} failed${n('run') ? ` · ${n('run')} running` : ''}</span>
+      <small>${esc(new Date(r.at).toLocaleString())}</small>
+    </div>
+    ${r.stats ? `<h3>Your app in numbers</h3><div class="rp-stats">
+      ${stat('App version', r.stats.latestVersion || '—', r.stats.latestReleaseAt ? `released ${ago(r.stats.latestReleaseAt)} · ${r.stats.downloads} downloads` : '')}
+      ${stat('Users', t.users, `${t.surveyors} have surveyed`)}
+      ${stat('Surveys', t.surveys)}
+      ${stat('Points', t.points)}
+      ${stat('Photos', t.photos, `+ ${t.landmarks} landmark photos`)}
+      ${stat('Interviews', t.interviews)}
+      ${stat('Storage used', `${st.usedMb} MB`, `${(st.usedMb / st.limitMb * 100).toFixed(1)}% of ${st.limitMb} MB`)}
+      ${stat('Storage remaining', `${(st.limitMb - st.usedMb).toFixed(1)} MB`, `frees space above 90%`)}
+    </div>` : ''}
+    ${groups.map((g) => `<h3>${esc(g)}</h3><div class="rp-checks">${all.filter((c) => c.group === g).map((c) => {
+      const [cls, sym, word] = HC_ICON[c.status] || HC_ICON.warn;
+      return `<div class="rp-check"><span class="run-icon ${cls}">${sym}</span>
+        <div><b>${esc(c.name)}</b><small>${esc(c.detail)}</small></div>
+        <span class="pill ${cls}">${word}</span>${c.ms != null ? `<em>${c.ms} ms</em>` : '<em></em>'}</div>`;
+    }).join('')}</div>`).join('')}
+    <p class="muted small">The app build (Flutter) and website deploy are not re-run, because running them would publish a release or redeploy the site; their latest run is checked instead. The backup is tested with a dry run, which changes nothing.</p>`;
+  $('rp-download').disabled = !!n('run');
+}
+
+async function clientChecks() {
+  const out = [];
+  const t0 = Date.now();
+  try {
+    const rows = await client.rpc('map_surveys');
+    if (rows.error) throw rows.error;
+    out.push({ group: 'Dashboard', name: 'Map & photo data', status: 'ok', detail: `${rows.data.length} surveys load with your sign-in`, ms: Date.now() - t0 });
+    const path = rows.data.flatMap((x) => x.survey_data?.points || []).flatMap((p) => p.photos || [])[0]?.storage_path;
+    const t1 = Date.now();
+    if (path) {
+      const { data: u, error } = await client.storage.from('survey-photos').createSignedUrl(path, 60);
+      if (error) throw error;
+      const res = await fetch(u.signedUrl, { method: 'HEAD' });
+      out.push({ group: 'Dashboard', name: 'Photo download', status: res.ok ? 'ok' : 'fail', detail: res.ok ? 'A photo opened successfully' : `HTTP ${res.status}`, ms: Date.now() - t1 });
+    }
+  } catch (e) {
+    out.push({ group: 'Dashboard', name: 'Map & photo data', status: 'fail', detail: e.message, ms: Date.now() - t0 });
+  }
+  return out;
+}
+
+// Follow the backup dry run until GitHub finishes it.
+async function followDryRun(startedAt) {
+  report.dry = { group: 'Backup', name: 'Backup dry run', status: 'run', detail: 'Starting on GitHub…' };
+  renderReport();
+  try { await api('runBackup', { mode: 'weekly', dryRun: true }); }
+  catch (e) { report.dry = { ...report.dry, status: 'fail', detail: `Could not start: ${e.message}` }; renderReport(); return; }
+  let runId = null;
+  const t = Date.now();
+  while (Date.now() - t < 15 * 60e3 && $('report-dialog').open) {
+    await new Promise((r) => setTimeout(r, 5000));
+    try {
+      if (!runId) {
+        const live = await api('live');
+        const run = live.find((x) => x.name === 'CivicBuddy backup' && new Date(x.created_at) >= startedAt - 60e3);
+        if (run) runId = run.id;
+        report.dry.detail = run ? 'Running…' : 'Waiting for GitHub to start it…';
+        renderReport();
+        continue;
+      }
+      const jobs = await api('runJobs', { runId });
+      const steps = jobs.flatMap((j) => j.steps);
+      const done = steps.filter((x) => x.status === 'completed').length;
+      const cur = steps.find((x) => x.status === 'in_progress');
+      if (jobs.length && jobs.every((j) => j.status === 'completed')) {
+        const ok = jobs.every((j) => j.conclusion === 'success');
+        const failed = steps.find((x) => x.conclusion === 'failure');
+        report.dry = { ...report.dry, status: ok ? 'ok' : 'fail', ms: Date.now() - t,
+          detail: ok ? 'Supabase → Google Drive backup works (nothing changed)' : `Failed at: ${failed?.name || 'unknown step'} (see Workflows)` };
+        renderReport();
+        return;
+      }
+      report.dry.detail = `Running · ${done}/${steps.length} steps${cur ? ` · ${cur.name}` : ''}`;
+      renderReport();
+    } catch { /* keep trying */ }
+  }
+  if (report.dry.status === 'run') { report.dry = { ...report.dry, status: 'warn', detail: 'Still running; see Workflows for the result' }; renderReport(); }
+}
+
+$('hc-run').addEventListener('click', async () => {
+  const btn = $('hc-run');
+  btn.disabled = true;
+  $('report-body').innerHTML = '<p class="empty">Checking everything… this takes a few seconds.</p>';
+  $('rp-download').disabled = true;
+  $('report-dialog').showModal();
+  const startedAt = Date.now();
+  try {
+    const [server, mine] = await Promise.all([api('healthReport'), clientChecks()]);
+    report = { ...server, clientChecks: mine, dry: null };
+    renderReport();
+    followDryRun(startedAt);
+  } catch (e) {
+    $('report-body').innerHTML = `<p class="empty">Could not run the health check: ${esc(e.message)}</p>`;
+  } finally { btn.disabled = false; }
+});
+$('rp-close').addEventListener('click', () => $('report-dialog').close());
+$('rp-download').addEventListener('click', () => {
+  const css = [...document.styleSheets].flatMap((sh) => { try { return [...sh.cssRules].map((r) => r.cssText); } catch { return []; } }).join('\n');
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>CivicBuddy health report</title><style>${css}
+    body{padding:24px;background:var(--bg)}</style></head><body><h1>CivicBuddy health report</h1>${$('report-body').innerHTML}</body></html>`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+  a.download = `civicbuddy-health-${new Date().toISOString().slice(0, 16).replace(':', '')}.html`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
 async function load() {
   $('refresh').disabled = true;
   $('updated').textContent = 'Loading…';

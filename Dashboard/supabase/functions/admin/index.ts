@@ -122,6 +122,130 @@ async function overview(admin: any) {
   };
 }
 
+// Full health report for the Overview's "Run health check" button. Every
+// check is timed and reports ok / warn / fail; nothing here changes data.
+async function healthReport(admin: any) {
+  const checks: any[] = [];
+  const check = async (group: string, name: string, fn: () => Promise<{ status?: string; detail: string }>) => {
+    const t = Date.now();
+    try {
+      const r = await fn();
+      checks.push({ group, name, status: r.status ?? "ok", detail: r.detail, ms: Date.now() - t });
+    } catch (e) {
+      checks.push({ group, name, status: "fail", detail: String((e as Error).message ?? e).slice(0, 200), ms: Date.now() - t });
+    }
+  };
+  const site = "https://civicbuddy.onrender.com";
+  const page = (url: string) => async () => {
+    const res = await fetch(url, { redirect: "follow" });
+    await res.body?.cancel();
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return { detail: `HTTP ${res.status}` };
+  };
+  let stats: any = null;
+
+  await Promise.all([
+    // Supabase
+    check("Supabase", "Database", async () => {
+      const { count, error } = await admin.from("surveys").select("id", { count: "exact", head: true });
+      if (error) throw error;
+      return { detail: `${count} surveys readable` };
+    }),
+    check("Supabase", "Storage bucket", async () => {
+      const { data, error } = await admin.storage.from("survey-photos").list("", { limit: 1 });
+      if (error) throw error;
+      return { detail: `survey-photos reachable (${data.length ? "has files" : "empty"})` };
+    }),
+    check("Supabase", "Storage space", async () => {
+      const { data, error } = await admin.rpc("storage_usage");
+      if (error) throw error;
+      const mb = (data ?? []).reduce((s: number, b: any) => s + Number(b.bytes), 0) / 1e6;
+      const pct = mb / STORAGE_LIMIT_MB * 100;
+      return {
+        status: pct > 90 ? "fail" : pct > 80 ? "warn" : "ok",
+        detail: `${mb.toFixed(1)} of ${STORAGE_LIMIT_MB} MB used (${pct.toFixed(1)}%) · ${(STORAGE_LIMIT_MB - mb).toFixed(1)} MB free`,
+      };
+    }),
+    check("Supabase", "Sign-in (Auth)", async () => {
+      const { data, error } = await admin.auth.admin.listUsers({ perPage: 1 });
+      if (error) throw error;
+      return { detail: `Auth service answering${data?.total ? ` · ${data.total} users` : ""}` };
+    }),
+    // Backup
+    check("Backup", "Last full backup", async () => {
+      const { data, error } = await admin.from("backup_runs").select("*").eq("mode", "weekly").eq("dry_run", false)
+        .order("run_at", { ascending: false }).limit(1);
+      if (error) throw error;
+      const r = data?.[0];
+      if (!r) return { status: "warn", detail: "No full backup recorded yet" };
+      const days = (Date.now() - new Date(r.run_at).getTime()) / 864e5;
+      return {
+        status: r.status === "failed" ? "fail" : days > 8 ? "warn" : r.status === "warning" ? "warn" : "ok",
+        detail: `${r.status} · ${days < 1 ? "today" : `${Math.floor(days)} day(s) ago`} · ${r.surveys ?? "?"} surveys, ${r.photos ?? "?"} photos in Drive${r.drive_folder ? ` · ${r.drive_folder}` : ""}`,
+      };
+    }),
+    check("Backup", "Last storage check", async () => {
+      const { data, error } = await admin.from("backup_runs").select("*").eq("mode", "check")
+        .order("run_at", { ascending: false }).limit(1);
+      if (error) throw error;
+      const r = data?.[0];
+      if (!r) return { status: "warn", detail: "No storage check recorded yet" };
+      const hours = (Date.now() - new Date(r.run_at).getTime()) / 36e5;
+      return { status: r.status === "failed" ? "fail" : hours > 13 ? "warn" : "ok", detail: `${r.status} · ${Math.round(hours)} h ago${r.message ? ` · ${r.message}` : ""}`.slice(0, 200) };
+    }),
+    check("Backup", "Free space automatically", async () => {
+      const v = await gh("/actions/variables/FREE_SPACE").catch(() => null);
+      return { status: v?.value === "1" ? "ok" : "warn", detail: v?.value === "1" ? "On" : "Off: storage will not be freed" };
+    }),
+    // GitHub workflows
+    (async () => {
+      const list = await gh("/actions/workflows?per_page=100").catch(() => null);
+      if (!list) { checks.push({ group: "Workflows", name: "GitHub Actions", status: "fail", detail: "GitHub not reachable", ms: 0 }); return; }
+      await Promise.all(list.workflows.map((w: any) => check("Workflows", w.name, async () => {
+        const runs = await gh(`/actions/workflows/${w.id}/runs?per_page=1`);
+        const r = runs.workflow_runs?.[0];
+        if (w.state !== "active") return { status: "warn", detail: `Workflow is ${w.state}` };
+        if (!r) return { status: "warn", detail: "Never run" };
+        const st = r.status !== "completed" ? "ok" : r.conclusion === "success" ? "ok" : r.conclusion === "failure" ? "fail" : "warn";
+        return { status: st, detail: `Last run: ${r.status === "completed" ? r.conclusion : r.status} · ${new Date(r.created_at).toUTCString().slice(5, 22)} UTC` };
+      })));
+    })(),
+    // App release
+    check("App", "Latest release", async () => {
+      const r = await gh("/releases/latest");
+      const apk = (r.assets ?? []).find((a: any) => a.name.endsWith(".apk"));
+      if (!apk) return { status: "fail", detail: `${r.tag_name}: no APK attached` };
+      return { detail: `${r.tag_name} · APK ${(apk.size / 1e6).toFixed(1)} MB · ${apk.download_count} downloads` };
+    }),
+    // Website
+    check("Website", "Home page", page(`${site}/`)),
+    check("Website", "Dashboard page", page(`${site}/dashboard/`)),
+    check("Website", "Dashboard script", page(`${site}/dashboard/dashboard.js`)),
+    check("Website", "App icon", page(`${site}/app-icon.png`)),
+    // Totals
+    (async () => { try { stats = await overview(admin); } catch { /* shown as missing */ } })(),
+  ]);
+
+  const order = ["Supabase", "Backup", "Workflows", "App", "Website"];
+  checks.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || a.name.localeCompare(b.name));
+  return {
+    at: new Date().toISOString(),
+    checks,
+    summary: {
+      ok: checks.filter((c) => c.status === "ok").length,
+      warn: checks.filter((c) => c.status === "warn").length,
+      fail: checks.filter((c) => c.status === "fail").length,
+    },
+    stats: stats && {
+      totals: stats.totals,
+      storage: stats.storage,
+      latestVersion: stats.releases?.[0]?.tag ?? null,
+      latestReleaseAt: stats.releases?.[0]?.published_at ?? null,
+      downloads: stats.releases?.[0]?.downloads ?? 0,
+    },
+  };
+}
+
 // Runs that are queued or running right now, in any workflow (Live jobs).
 async function liveRuns() {
   const [running, queued, waiting] = await Promise.all(
@@ -424,6 +548,7 @@ Deno.serve(async (req) => {
       case "runJobs": return json(await runJobs(Number(p.runId)));
       case "workflows": return json(await workflows());
       case "live": return json(await liveRuns());
+      case "healthReport": return json(await healthReport(admin));
       case "dispatch": return json(await dispatchWorkflow(Number(p.workflowId), p.inputs ?? {}));
       case "runBackup": return json(await runBackup(p.mode, !!p.dryRun));
       case "setFreeSpace": return json(await setFreeSpace(!!p.on));
