@@ -128,8 +128,14 @@ def alert_addresses() -> list:
 
 
 def hide_addresses(text: str) -> str:
+    """name@gmail.com -> na…(4)@gmail.com: enough to compare two addresses
+    in the public log without showing either."""
     import re
-    return re.sub(EMAIL_RE, "<address>", text)
+
+    def mask(m):
+        local, domain = m.group(0).split("@", 1)
+        return f"{local[:2]}…({len(local)})@{domain}"
+    return re.sub(EMAIL_RE, mask, text)
 
 
 def send_email(subject: str, lines: list, force: bool = False) -> bool:
@@ -171,6 +177,7 @@ def send_email(subject: str, lines: list, force: bool = False) -> bool:
         except ValueError:
             detail = r.text[:200]
         log(f"Alert email not sent: Resend {r.status_code} {hide_addresses(detail)[:300]}")
+        log(f"ALERT_EMAIL is {hide_addresses(', '.join(to))}")
         return False
     EMAILED = True
     log("Alert email sent")
