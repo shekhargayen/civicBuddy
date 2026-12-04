@@ -117,6 +117,21 @@ def run_link() -> str:
     return f"{server}/{repo}/actions/runs/{run_id}" if run_id and repo else ""
 
 
+EMAIL_RE = r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+"
+
+
+def alert_addresses() -> list:
+    """ALERT_EMAIL as clean addresses: tolerates quotes, <...>, spaces, line
+    breaks, and commas or semicolons between several addresses."""
+    import re
+    return [m.group(0) for m in re.finditer(EMAIL_RE, ALERT_EMAIL)]
+
+
+def hide_addresses(text: str) -> str:
+    import re
+    return re.sub(EMAIL_RE, "<address>", text)
+
+
 def send_email(subject: str, lines: list, force: bool = False) -> bool:
     """Best effort: an email problem never fails the backup. True when sent."""
     global EMAILED
@@ -125,6 +140,12 @@ def send_email(subject: str, lines: list, force: bool = False) -> bool:
         return False
     if not (RESEND_API_KEY and ALERT_EMAIL):
         log("Alert email not sent: secrets RESEND_API_KEY / ALERT_EMAIL not set")
+        return False
+    to = alert_addresses()
+    if not to:
+        log(f"Alert email not sent: secret ALERT_EMAIL does not contain an email address "
+            f"({len(ALERT_EMAIL)} characters, {ALERT_EMAIL.count('@')} '@'). "
+            "Set it to just the address, e.g. name@gmail.com")
         return False
     import html as h
     link = run_link()
@@ -137,18 +158,19 @@ def send_email(subject: str, lines: list, force: bool = False) -> bool:
             "https://api.resend.com/emails", timeout=30,
             headers={"Authorization": f"Bearer {RESEND_API_KEY}", "Content-Type": "application/json"},
             json={"from": "CivicBuddy Backup <onboarding@resend.dev>",
-                  "to": [a.strip() for a in ALERT_EMAIL.split(",") if a.strip()],
+                  "to": to,
                   "subject": subject, "html": body, "text": text})
     except requests.RequestException as e:
         log(f"Alert email not sent ({type(e).__name__})")
         return False
     if r.status_code >= 400:
-        # Only the error type: Resend's message can contain the address.
+        # Resend's message, with any email address hidden (public logs).
         try:
-            kind = r.json().get("name", "")
+            err = r.json()
+            detail = f"{err.get('name', '')}: {err.get('message', '')}"
         except ValueError:
-            kind = ""
-        log(f"Alert email not sent: Resend {r.status_code} {kind}")
+            detail = r.text[:200]
+        log(f"Alert email not sent: Resend {r.status_code} {hide_addresses(detail)[:300]}")
         return False
     EMAILED = True
     log("Alert email sent")
