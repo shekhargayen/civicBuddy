@@ -47,12 +47,29 @@ storage passes 90%, and within seconds after it passes 95%:
 | Storage used | Storage watch does |
 |---|---|
 | below 80% | Nothing |
-| 80–90% | Starts a storage check once a day (it fails on purpose = warning email) |
+| 80–90% | Starts a storage check once a day, which sends the warning email |
 | above 90% | Starts the backup; again every 2 hours while still above 90% (every 12 hours after an URGENT failure) |
 | **above 95%** | **Emergency, checked instantly:** after every uploaded photo and every saved survey (database triggers), not only every 15 minutes. Starts the backup at once (it frees space to below 70%); again every 20 minutes while still above 95%. A surveyor's upload is never slowed down or blocked by this check. |
 
 The dashboard's Overview shows **Storage watch** (last check and GitHub's
 answer) and **Next storage check**.
+
+**Alert emails (Resend):** the backup emails you when storage passes 80%
+(at most once a day), when it freed space above 90% (with the new level), and
+when any backup or check fails (marked URGENT when nothing more can be freed).
+Set up once:
+1. resend.com → API Keys → create a key (permission *Sending access*).
+2. GitHub → repository → Settings → Secrets and variables → Actions → *New
+   repository secret*: `RESEND_API_KEY` = the key, and `ALERT_EMAIL` = the
+   email address you signed up to Resend with. Until you verify your own
+   domain in Resend, it only delivers to that address (sender
+   `onboarding@resend.dev`). The address is a secret because the repository
+   and its logs are public.
+3. Test: Actions → *CivicBuddy backup* → Run workflow → mode `test-email`
+   (or the dashboard's Workflows section → Run workflow).
+
+Without these secrets the warning still reaches you the old way: the run
+fails on purpose and GitHub emails you.
 
 **Setting up the storage watch (once):**
 1. GitHub → Settings → Developer settings → Fine-grained tokens → *Generate*:

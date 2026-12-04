@@ -19,7 +19,10 @@ Freeing space (only above 90%, only after a verified backup in the same run):
   replaced in Supabase by a small preview with the same file name, until
   storage is below FREE_TO_PERCENT.
 
-A run "fails" (non-zero exit) for warnings and errors, so GitHub emails you.
+Alert emails (Resend, secrets RESEND_API_KEY and ALERT_EMAIL): storage above
+80% (once a day), space freed above 90%, and any failure. Mode "test-email"
+sends a test. Without the secrets, a warning fails the run instead (non-zero
+exit), so GitHub emails you; errors always fail the run.
 
 Environment
 -----------
@@ -72,6 +75,11 @@ ROOT = os.environ.get("BACKUP_ROOT", "CivicBuddy-Backup")
 LIMIT_BYTES = int(os.environ.get("STORAGE_LIMIT_MB", "1000")) * 1_000_000
 DRY_RUN = os.environ.get("DRY_RUN") == "1"
 FREE_SPACE = os.environ.get("FREE_SPACE") == "1"
+# Alert emails through Resend (resend.com). Both are GitHub secrets; the
+# address is never printed, because the Actions logs are public.
+RESEND_API_KEY = _secret("RESEND_API_KEY")
+ALERT_EMAIL = _secret("ALERT_EMAIL")     # one address, or several with commas
+DASHBOARD_URL = "https://civicbuddy.onrender.com/dashboard/"
 
 PHOTO_BUCKET = "survey-photos"
 WARN_PERCENT = 80
@@ -94,6 +102,57 @@ class BackupError(Exception):
 
 def log(message: str) -> None:
     print(f"[{datetime.now().strftime('%H:%M:%S')}] {message}", flush=True)
+
+
+# ------------------------------------------------------------------
+# Alert emails (Resend)
+# ------------------------------------------------------------------
+
+EMAILED = False   # an alert email went out in this run
+
+
+def run_link() -> str:
+    run_id, repo = os.environ.get("GITHUB_RUN_ID"), os.environ.get("GITHUB_REPOSITORY")
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    return f"{server}/{repo}/actions/runs/{run_id}" if run_id and repo else ""
+
+
+def send_email(subject: str, lines: list, force: bool = False) -> bool:
+    """Best effort: an email problem never fails the backup. True when sent."""
+    global EMAILED
+    if DRY_RUN and not force:
+        log(f"(dry run) would email: {subject}")
+        return False
+    if not (RESEND_API_KEY and ALERT_EMAIL):
+        log("Alert email not sent: secrets RESEND_API_KEY / ALERT_EMAIL not set")
+        return False
+    import html as h
+    link = run_link()
+    text = "\n\n".join(lines + [f"Dashboard: {DASHBOARD_URL}"] + ([f"This run on GitHub: {link}"] if link else []))
+    body = "".join(f"<p>{h.escape(line)}</p>" for line in lines) + (
+        f'<p><a href="{DASHBOARD_URL}">Open the CivicBuddy dashboard</a>'
+        + (f' · <a href="{h.escape(link)}">this run on GitHub</a>' if link else "") + "</p>")
+    try:
+        r = requests.post(
+            "https://api.resend.com/emails", timeout=30,
+            headers={"Authorization": f"Bearer {RESEND_API_KEY}", "Content-Type": "application/json"},
+            json={"from": "CivicBuddy Backup <onboarding@resend.dev>",
+                  "to": [a.strip() for a in ALERT_EMAIL.split(",") if a.strip()],
+                  "subject": subject, "html": body, "text": text})
+    except requests.RequestException as e:
+        log(f"Alert email not sent ({type(e).__name__})")
+        return False
+    if r.status_code >= 400:
+        # Only the error type: Resend's message can contain the address.
+        try:
+            kind = r.json().get("name", "")
+        except ValueError:
+            kind = ""
+        log(f"Alert email not sent: Resend {r.status_code} {kind}")
+        return False
+    EMAILED = True
+    log("Alert email sent")
+    return True
 
 
 def mb(n: float) -> str:
@@ -588,6 +647,12 @@ def full_run(trigger: str) -> int:
                 raise BackupError(f"URGENT: storage still {after:.0f}% after freeing space. "
                                   "Archive more surveys or upgrade Supabase.")
             log(f"Storage now {after:.0f}%")
+            send_email(
+                f"CivicBuddy: storage was {percent:.0f}% full, space freed (now {after:.0f}%)",
+                [f"Supabase storage reached {mb(used)} of {mb(LIMIT_BYTES)} ({percent:.0f}%).",
+                 f"The backup ran, every original photo is safe in Google Drive, and old photos "
+                 f"were replaced by small previews. Storage is now {mb(freed_to)} ({after:.0f}%).",
+                 "Nothing to do."])
         elif percent > WARN_PERCENT:
             return warn(state, percent)
         log("Backup finished")
@@ -605,6 +670,12 @@ def warn(state: dict, percent: float) -> int:
     drive_write_text("state.json", json.dumps(state, indent=1))
     print(f"::warning::Storage {percent:.0f}% full")
     log(f"WARNING: Supabase storage {percent:.0f}% full")
+    send_email(
+        f"CivicBuddy warning: Supabase storage {percent:.0f}% full",
+        [f"Supabase storage is {percent:.0f}% full (warning level: {WARN_PERCENT}%).",
+         f"Nothing is lost. Above {CLEAN_PERCENT}% the backup starts by itself and frees "
+         f"space to below {FREE_TO_PERCENT}%; above 95% it starts the moment a survey is uploaded.",
+         "You get this warning at most once a day."])
     return 2
 
 
@@ -625,8 +696,15 @@ def check_run() -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("mode", choices=["weekly", "check"])
+    parser.add_argument("mode", choices=["weekly", "check", "test-email"])
     args = parser.parse_args()
+    if args.mode == "test-email":
+        ok = send_email("CivicBuddy: test email",
+                        ["This is a test of the CivicBuddy backup alerts.",
+                         f"You will get an email when storage passes {WARN_PERCENT}%, "
+                         f"when space was freed above {CLEAN_PERCENT}%, and when a backup fails."],
+                        force=True)
+        return 0 if ok else 1
     if DRY_RUN:
         log("DRY RUN: nothing will be changed")
     try:
@@ -635,6 +713,9 @@ def main() -> int:
         print(f"::error::{e}")
         log(f"FAILED: {e}")
         report_run(args.mode, "failed", str(e))
+        send_email(f"CivicBuddy backup FAILED{' (URGENT)' if str(e).startswith('URGENT') else ''}",
+                   [f"The {'full backup' if args.mode == 'weekly' else 'storage check'} failed:",
+                    str(e)])
         return 1
     status = {0: "success", 2: "warning"}.get(code, "failed")
     percent = REPORT.get("storage_percent")
@@ -642,7 +723,8 @@ def main() -> int:
                "Backup finished" if "photos" in REPORT else
                f"Storage check: {percent}%")
     report_run(args.mode, status, message)
-    return code
+    # The warning was emailed: no need to fail the run as well.
+    return 0 if code == 2 and EMAILED else code
 
 
 if __name__ == "__main__":

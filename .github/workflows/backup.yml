@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "weekly = full backup, check = storage check"
+        description: "weekly = full backup, check = storage check, test-email = send a test alert email"
         type: choice
-        options: [weekly, check]
+        options: [weekly, check, test-email]
         default: weekly
       dry_run:
         description: "Dry run (change nothing)"
@@ -71,6 +71,9 @@ jobs:
           # Freeing space above 90%: off until the backup is proven.
           # Turn on with repository variable FREE_SPACE = 1.
           FREE_SPACE: ${{ vars.FREE_SPACE || '0' }}
+          # Alert emails through Resend (see BackUp/README.md).
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             mode="${{ inputs.mode }}"
