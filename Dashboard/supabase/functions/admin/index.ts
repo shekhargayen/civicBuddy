@@ -69,7 +69,7 @@ const runView = (r: any) => ({
 // ---------------------------------------------------------------- actions
 
 async function overview(admin: any) {
-  const [releases, backupRuns, releaseRuns, variable, runs, usage, surveys, users] =
+  const [releases, backupRuns, releaseRuns, variable, runs, usage, surveys, users, watch] =
     await Promise.all([
       gh("/releases?per_page=10"),
       gh("/actions/workflows/backup.yml/runs?per_page=25"),
@@ -79,6 +79,7 @@ async function overview(admin: any) {
       admin.rpc("storage_usage"),
       admin.from("surveys").select("id, user_id, created_at, survey_data"),
       admin.auth.admin.listUsers({ perPage: 1000 }),
+      admin.from("storage_watch").select("*").eq("id", 1).maybeSingle(),
     ]);
 
   const buckets = usage.data ?? [];
@@ -108,6 +109,9 @@ async function overview(admin: any) {
     freeSpace: variable?.value === "1",
     backupRuns: runs.data ?? [],
     backupRunsError: runs.error?.message ?? null,
+    // Supabase's own 15-minute storage watch (setup.sql section 6).
+    watch: watch.data ?? null,
+    watchError: watch.error?.message ?? null,
     storage: {
       usedMb: Math.round(usedBytes / 1e5) / 10,
       limitMb: STORAGE_LIMIT_MB,
@@ -184,14 +188,27 @@ async function healthReport(admin: any) {
         detail: `${r.status} · ${days < 1 ? "today" : `${Math.floor(days)} day(s) ago`} · ${r.surveys ?? "?"} surveys, ${r.photos ?? "?"} photos in Drive${r.drive_folder ? ` · ${r.drive_folder}` : ""}`,
       };
     }),
-    check("Backup", "Last storage check", async () => {
+    check("Backup", "Last GitHub storage check", async () => {
       const { data, error } = await admin.from("backup_runs").select("*").eq("mode", "check")
         .order("run_at", { ascending: false }).limit(1);
       if (error) throw error;
       const r = data?.[0];
       if (!r) return { status: "warn", detail: "No storage check recorded yet" };
       const hours = (Date.now() - new Date(r.run_at).getTime()) / 36e5;
-      return { status: r.status === "failed" ? "fail" : hours > 13 ? "warn" : "ok", detail: `${r.status} · ${Math.round(hours)} h ago${r.message ? ` · ${r.message}` : ""}`.slice(0, 200) };
+      // GitHub now runs a check only when the storage watch asks for one
+      // (or as a 6-hour fallback), so an old check is normal.
+      return { status: r.status === "failed" ? "fail" : "ok", detail: `${r.status} · ${Math.round(hours)} h ago${r.message ? ` · ${r.message}` : ""}`.slice(0, 200) };
+    }),
+    check("Backup", "Storage watch (every 15 min)", async () => {
+      const { data: w, error } = await admin.from("storage_watch").select("*").eq("id", 1).maybeSingle();
+      if (error) return { status: "fail", detail: "Not set up: run section 6 of setup.sql" };
+      if (!w?.checked_at) return { status: "fail", detail: "Has never run: run section 6 of setup.sql" };
+      const mins = (Date.now() - new Date(w.checked_at).getTime()) / 6e4;
+      const broken = /refused|Missing|No answer/.test(w.last_result ?? "");
+      return {
+        status: mins > 40 || broken ? "fail" : "ok",
+        detail: `Last check ${Math.round(mins)} min ago · ${w.storage_percent}%${w.last_result ? ` · ${w.last_result}` : ""}`.slice(0, 200),
+      };
     }),
     check("Backup", "Free space automatically", async () => {
       const v = await gh("/actions/variables/FREE_SPACE").catch(() => null);

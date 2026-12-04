@@ -23,7 +23,8 @@ The job runs on GitHub Actions in a **private** repository.
 | Trigger | Schedule | What it starts |
 |---|---|---|
 | **Weekly backup** (green) | Every Sunday 02:00 IST | The full backup (steps 1–8) |
-| **Storage check** (purple) | Every 6 hours, takes seconds | Only checks how full Supabase storage is (see below) |
+| **Storage watch** | Every 15 minutes, inside Supabase | Measures storage; starts the storage check below only when needed |
+| **Storage check** (purple) | When the watch asks, plus every 6 hours as a fallback | Checks how full Supabase storage is (see below) |
 | Manual | "Run workflow" button on GitHub | Either mode, optionally as a **dry run** that changes nothing |
 
 **What the 6-hour storage check does:**
@@ -34,9 +35,34 @@ The job runs on GitHub Actions in a **private** repository.
 | 80–90% | Warning email (at most once a day) |
 | above 90% | **Starts the full backup immediately**, which then frees space |
 
-Supabase's free plan cannot send an alert the moment storage reaches 90%, so
-the 6-hour check is how "automatic" is achieved: the job reacts within 6 hours
-at most.
+**Why the clock lives in Supabase:** GitHub runs scheduled workflows on a
+best-effort basis. From 30 Nov 2026 the "every 6 hours" check ran about once a
+day, often hours late, so storage passed 90% with no backup. Now a pg_cron job
+in Supabase (`storage_watch_tick()`, section 6 of
+`../Dashboard/supabase/setup.sql`) measures storage every 15 minutes and asks
+GitHub to start this workflow through the API. A workflow started that way
+runs within seconds. So the backup starts at most about 15 minutes after
+storage passes 90%:
+
+| Storage used | Storage watch does |
+|---|---|
+| below 80% | Nothing |
+| 80–90% | Starts a storage check once a day (it fails on purpose = warning email) |
+| above 90% | Starts the backup; again every 2 hours while still above 90% (every 12 hours after an URGENT failure) |
+
+The dashboard's Overview shows **Storage watch** (last check and GitHub's
+answer) and **Next storage check**.
+
+**Setting up the storage watch (once):**
+1. GitHub → Settings → Developer settings → Fine-grained tokens → *Generate*:
+   only repository `civicBuddy`, permission **Actions: Read and write**.
+   Note its expiry date; the dashboard shows "GitHub refused" when it expires.
+2. Supabase → Project Settings → Vault (or Integrations → Vault) → *Add new
+   secret*: name `github_token`, value = the token.
+3. Supabase → SQL Editor → run section 6 of `setup.sql`.
+4. Test at once: `select public.storage_watch_tick();` then a few seconds later
+   again, then `select * from public.storage_watch;`. `last_result` must say
+   "GitHub started …" (or nothing, when storage is below 80%).
 
 ---
 
@@ -171,7 +197,8 @@ only counts and sizes, never file paths or survey content.
 | `requirements.txt` | Python packages: `requests`, `pillow` |
 | `run_local.sh` | Run on a Mac with `.env` and the local rclone remote |
 | `.env.example` → `.env` | Local secrets (git-ignored) |
-| `../.github/workflows/backup.yml` | GitHub schedule: Sunday 02:00 IST + every 6 hours |
+| `../.github/workflows/backup.yml` | GitHub schedule: Sunday 02:00 IST + every 6 hours (fallback) |
+| `../Dashboard/supabase/setup.sql` §6 | Storage watch: Supabase checks storage every 15 minutes |
 
 **On a Mac**
 

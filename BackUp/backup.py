@@ -6,7 +6,9 @@ Modes
 -----
   weekly   Full backup (database + new photos) to Google Drive, verify,
            report, tidy old database exports, then handle the storage level.
-  check    Quick storage check (every 6 hours):
+  check    Quick storage check (started by Supabase's 15-minute storage
+           watch when storage is above 80%, and every 6 hours by GitHub
+           as a fallback):
              < 80%   nothing to do
              80-90%  warning (at most once a day)
              > 90%   run the full backup now, then free space

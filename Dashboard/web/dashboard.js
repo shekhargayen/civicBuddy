@@ -63,6 +63,32 @@ function state(status, conclusion) {
   }[conclusion] ?? ['idle', '–'];
 }
 
+// Supabase's storage watch (setup.sql section 6) runs at every quarter hour.
+function nextStorageCheck() {
+  const n = new Date();
+  n.setUTCSeconds(0, 0);
+  n.setUTCMinutes(Math.floor(n.getUTCMinutes() / 15) * 15 + 15);
+  return n;
+}
+
+function nextCheckText() {
+  const n = nextStorageCheck();
+  const mins = Math.max(1, Math.ceil((n - Date.now()) / 6e4));
+  const at = n.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return `in ${mins} min (${at}) · every 15 minutes`;
+}
+
+// [dot class, text] for the storage watch.
+function watchInfo(w, err) {
+  if (!w) return ['bad', err ? 'Not set up: run section 6 of setup.sql' : 'Has never run'];
+  if (!w.checked_at) return ['warn', 'Waiting for the first check'];
+  const mins = (Date.now() - new Date(w.checked_at)) / 6e4;
+  const broken = /refused|Missing|No answer/.test(w.last_result || '');
+  const result = w.last_result ? ` · ${w.last_result}${w.requested_at ? ` ${ago(w.requested_at)}` : ''}` : '';
+  if (mins > 40) return ['bad', `Stopped: last check ${ago(w.checked_at)}`];
+  return [broken ? 'bad' : 'ok', `Checked ${ago(w.checked_at)} · ${w.storage_percent}%${result}`];
+}
+
 function nextSunday() {
   // Sunday 02:00 IST = Saturday 20:30 UTC.
   const d = new Date();
@@ -142,24 +168,27 @@ function renderOverview() {
   $('gauge-pct').textContent = `${pct.toFixed(1)}%`;
   $('gauge-mb').textContent = `${storage.usedMb} of ${storage.limitMb} MB`;
   $('storage-pill').className = `pill ${level}`;
-  $('storage-pill').textContent = { ok: 'Normal', warn: 'Warning', bad: 'Freeing space' }[level];
+  $('storage-pill').textContent = { ok: 'Normal', warn: 'Warning', bad: 'Above 90%' }[level];
   $('buckets').textContent = storage.error
     ? `Storage details unavailable: ${storage.error}`
     : storage.buckets.map((b) => `${b.bucket}: ${b.files} files, ${(b.bytes / 1e6).toFixed(1)} MB`).join(' · ');
 
   // Health
-  const lastCheck = backupWorkflow.find((r) => r.event === 'schedule');
+  const lastJob = backupWorkflow[0];
+  const [watchCls, watchText] = watchInfo(data.watch, data.watchError);
   const lastBuild = releaseWorkflow[0];
   const health = [
     ['Supabase', 'ok', 'Database and storage reachable'],
     ['GitHub', 'ok', 'Releases and workflows reachable'],
     lastBuild && ['Last app build', state(lastBuild.status, lastBuild.conclusion)[0], `${lastBuild.conclusion ?? lastBuild.status} · ${ago(lastBuild.created_at)}`],
-    lastCheck && ['Scheduled backup job', state(lastCheck.status, lastCheck.conclusion)[0], `${lastCheck.conclusion ?? lastCheck.status} · ${ago(lastCheck.created_at)}`],
+    ['Storage watch', watchCls, watchText],
+    ['Next storage check', 'info', nextCheckText(), 'next-check'],
+    lastJob && ['Last backup job', state(lastJob.status, lastJob.conclusion)[0], `${lastJob.conclusion ?? lastJob.status} · ${ago(lastJob.created_at)}`],
     ['Next weekly backup', 'info', when(nextSunday().toISOString())],
     ['Free space automatically', data.freeSpace ? 'ok' : 'idle', data.freeSpace ? 'On' : 'Off'],
   ].filter(Boolean);
-  $('health').innerHTML = health.map(([name, cls, text]) =>
-    `<li><i class="dot ${cls}"></i><b>${esc(name)}</b><small>${esc(text)}</small></li>`).join('') +
+  $('health').innerHTML = health.map(([name, cls, text, id]) =>
+    `<li><i class="dot ${cls}"></i><b>${esc(name)}</b><small${id ? ` id="${id}"` : ''}>${esc(text)}</small></li>`).join('') +
     '<li id="site-health"><i class="dot idle pulse"></i><b>Website</b><small>checking…</small></li>';
   fetch(SITE_URL, { mode: 'no-cors', cache: 'no-store' })
     .then(() => { $('site-health').innerHTML = '<i class="dot ok"></i><b>Website</b><small>civicbuddy.onrender.com online</small>'; })
@@ -216,6 +245,9 @@ async function pollLive() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollLive(); });
 
+// Keep "Next storage check" counting down without reloading.
+setInterval(() => { const el = $('next-check'); if (el) el.textContent = nextCheckText(); }, 20000);
+
 function runList(el, runs) {
   el.innerHTML = runs.length ? runs.map((r) => {
     const [cls, sym] = state(r.status, r.conclusion);
@@ -265,6 +297,8 @@ function renderReleases() {
 
 function renderBackups() {
   runList($('backup-runs'), data.backupWorkflow);
+  const [cls, text] = watchInfo(data.watch, data.watchError);
+  $('watch-status').innerHTML = `<i class="dot ${cls}"></i> <b>Storage watch:</b> ${esc(text)}`;
   $('free-space').checked = data.freeSpace;
   const rows = data.backupRuns;
   $('drive-table').innerHTML = data.backupRunsError

@@ -5,8 +5,11 @@ on:
   schedule:
     # Sunday 02:00 IST (= Saturday 20:30 UTC): full weekly backup.
     - cron: "30 20 * * 6"
-    # Every 6 hours: quick storage check (starts the backup above 90%).
-    - cron: "0 */6 * * *"
+    # Every 6 hours: storage check, only a FALLBACK now. GitHub often runs
+    # schedules hours late or skips them (worst at the top of the hour), so
+    # Supabase checks storage every 15 minutes and starts this workflow
+    # itself when needed (Dashboard/supabase/setup.sql, section 6).
+    - cron: "23 */6 * * *"
   workflow_dispatch:
     inputs:
       mode:
