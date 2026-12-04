@@ -301,6 +301,28 @@ async function liveRuns() {
   return [running, queued, waiting].flatMap((r) => r?.workflow_runs ?? []).map(runView);
 }
 
+// How long each job and step took in the last successful run of the same
+// workflow (seconds), so the Live jobs card can show a time-based progress
+// bar and an estimate of the time left.
+const secs = (a?: string, b?: string) =>
+  a && b ? Math.max(1, (new Date(b).getTime() - new Date(a).getTime()) / 1000) : 0;
+async function runEstimate(runId: number) {
+  const run = await gh(`/actions/runs/${runId}`);
+  const prev = await gh(`/actions/workflows/${run.workflow_id}/runs?status=success&per_page=10`);
+  // Prefer a run started the same way (a scheduled check is quicker than a
+  // full backup started by hand), else the latest success.
+  const others = (prev?.workflow_runs ?? []).filter((r: any) => r.id !== runId);
+  const last = others.find((r: any) => r.event === run.event) ?? others[0];
+  if (!last) return null;
+  const steps: Record<string, number> = {};
+  const jobs: Record<string, number> = {};
+  for (const j of await runJobs(last.id)) {
+    jobs[j.name] = secs(j.started_at, j.completed_at);
+    for (const st of j.steps) steps[`${j.name}/${st.name}`] = secs(st.started_at, st.completed_at);
+  }
+  return { steps, jobs, total: secs(last.run_started_at ?? last.created_at, last.updated_at) };
+}
+
 // Reads a workflow file: its jobs (with "needs" for the graph) and, when it
 // can be started by hand, its workflow_dispatch inputs.
 function parseWorkflow(text: string) {
@@ -587,12 +609,13 @@ Deno.serve(async (req) => {
         });
       }
       if (action === "live") return json(await liveRuns());
-      if (action !== "runJobs") return json({ error: "Viewers can only see Map, Photos and Releases" }, 403);
+      if (action !== "runJobs" && action !== "runEstimate") return json({ error: "Viewers can only see Map, Photos and Releases" }, 403);
     }
 
     switch (action) {
       case "overview": return json({ role, ...(await overview(admin)) });
       case "runJobs": return json(await runJobs(Number(p.runId)));
+      case "runEstimate": return json(await runEstimate(Number(p.runId)));
       case "workflows": return json(await workflows());
       case "live": return json(await liveRuns());
       case "requestExport": return json(await requestExport(admin, email, !!p.fresh));

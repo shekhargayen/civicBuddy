@@ -344,3 +344,7 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .fx-indeterminate { display: block; width: 35%; animation: fx-slide 1.4s ease-in-out infinite; }
 @keyframes fx-slide { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
 .link-button { background: none; border: 0; color: var(--primary); font: inherit; font-weight: 600; cursor: pointer; padding: 0; }
+
+/* Live jobs: progress bar under each running job */
+.live-progress { padding: 2px 14px 10px 54px; display: grid; gap: 4px; background: var(--surface); }
+@media (max-width: 600px) { .live-progress { padding-left: 14px; } }

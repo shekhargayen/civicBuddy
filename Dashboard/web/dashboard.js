@@ -225,7 +225,81 @@ function renderLive(live) {
   if (!live.length) return;
   $('live-count').textContent = `${live.length} running`;
   runList($('live-runs'), live);
-  $('live-runs').querySelectorAll('.run').forEach((run) => toggleSteps(run));
+  $('live-runs').querySelectorAll('.run').forEach((el) => {
+    const run = live.find((r) => String(r.id) === el.dataset.run);
+    el.dataset.tracked = '1';
+    el.querySelector('.run-head').insertAdjacentHTML('afterend',
+      `<div class="live-progress">${liveBar(run, [], null)}</div>`);
+    const box = el.querySelector('.steps');
+    box.hidden = false;
+    box.innerHTML = '<div class="step muted">Loading steps…</div>';
+    trackLive(el, run);
+  });
+}
+
+// Time-based progress: each job and step weighs what it took in the last
+// successful run of the same workflow; the running step creeps forward on
+// its own and never reaches 100% before it really finishes.
+const liveEstimates = {};   // run id -> promise of { steps, jobs, total } or null
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function liveProgress(run, jobs, est) {
+  if (run.status === 'queued' || run.status === 'waiting' || !jobs.length) return { pct: 0, left: est?.total ?? null };
+  const now = Date.now();
+  let total = 0, done = 0;
+  for (const j of jobs) {
+    if (!j.steps?.length) {                       // job not started yet
+      const w = est?.jobs?.[j.name] ?? 60;
+      total += w;
+      if (j.status === 'completed') done += w;
+      continue;
+    }
+    for (const st of j.steps) {
+      const w = Math.max(1, est?.steps?.[`${j.name}/${st.name}`] ?? 20);
+      total += w;
+      if (st.status === 'completed') done += w;
+      else if (st.status === 'in_progress' && st.started_at) {
+        const t = (now - new Date(st.started_at)) / 1000;
+        // On time up to 90% of its usual length, then creeps (never past 99%).
+        done += t <= 0.9 * w ? t : w * (0.9 + 0.09 * (1 - Math.exp(-(t - 0.9 * w) / w)));
+      }
+    }
+  }
+  const pct = total ? Math.min(99, Math.max(1, Math.round(done / total * 100))) : 1;
+  return { pct, left: est ? Math.max(0, total - done) : null };
+}
+
+function liveBar(run, jobs, est) {
+  const { pct, left } = liveProgress(run, jobs, est);
+  const current = jobs.flatMap((j) => j.steps || []).find((x) => x.status === 'in_progress');
+  const label = run.status === 'queued' || run.status === 'waiting'
+    ? 'Waiting for GitHub to start it…'
+    : current ? current.name : 'Starting…';
+  const eta = left == null ? '' : left < 60 ? ' · less than a minute left' : ` · about ${Math.round(left / 60)} min left`;
+  return `<div class="wf-progress"><div class="wf-bar info live"><i style="width:${pct}%"></i></div><b>${pct}%</b></div>
+    <div class="muted small">${esc(label)}${run.status === 'in_progress' ? esc(eta) : ''}</div>`;
+}
+
+async function trackLive(el, run) {
+  if (!(run.id in liveEstimates)) liveEstimates[run.id] = api('runEstimate', { runId: run.id }).catch(() => null);
+  const est = await liveEstimates[run.id];
+  while (el.isConnected) {
+    try {
+      const jobs = await api('runJobs', { runId: run.id });
+      if (!el.isConnected) return;
+      const started = jobs.some((j) => j.status !== 'queued');
+      const status = run.status === 'in_progress' || started ? 'in_progress' : run.status;
+      el.querySelector('.live-progress').innerHTML = liveBar({ ...run, status }, jobs, est);
+      const box = el.querySelector('.steps');
+      if (!box.hidden) box.innerHTML = stepsHtml(jobs);
+      if (jobs.length && jobs.every((j) => j.status === 'completed')) {
+        el.querySelector('.live-progress').innerHTML =
+          `<div class="wf-progress"><div class="wf-bar ok"><i style="width:100%"></i></div><b>100%</b></div><div class="muted small">Finished</div>`;
+        return;
+      }
+    } catch { /* try again */ }
+    await sleep(4000);
+  }
 }
 
 async function pollLive() {
@@ -262,18 +336,25 @@ function runList(el, runs) {
     .addEventListener('click', () => toggleSteps(run)));
 }
 
+function stepsHtml(jobs) {
+  return jobs.map((j) => j.steps.map((s) => {
+    const [cls, sym] = state(s.status, s.conclusion);
+    return `<div class="step"><span class="run-icon ${cls}" style="width:18px;height:18px;font-size:10px">${sym}</span>
+      <span>${esc(s.name)}</span><em>${duration(s.started_at, s.completed_at)}</em></div>`;
+  }).join('')).join('') || '<div class="step muted">No steps yet.</div>';
+}
+
 async function toggleSteps(run, force = false) {
   const box = run.querySelector('.steps');
+  if (force && box.hidden) return;              // closed meanwhile: stay closed
   if (!box.hidden && !force) { box.hidden = true; return; }
   box.hidden = false;
+  // Live jobs card: trackLive refreshes the steps.
+  if (run.dataset.tracked) { box.innerHTML = '<div class="step muted">Loading steps…</div>'; return; }
   if (!force) box.innerHTML = '<div class="step muted">Loading steps…</div>';
   try {
     const jobs = await api('runJobs', { runId: run.dataset.run });
-    box.innerHTML = jobs.map((j) => j.steps.map((s) => {
-      const [cls, sym] = state(s.status, s.conclusion);
-      return `<div class="step"><span class="run-icon ${cls}" style="width:18px;height:18px;font-size:10px">${sym}</span>
-        <span>${esc(s.name)}</span><em>${duration(s.started_at, s.completed_at)}</em></div>`;
-    }).join('')).join('') || '<div class="step muted">No steps yet.</div>';
+    box.innerHTML = stepsHtml(jobs);
     // Keep refreshing while it runs.
     if (jobs.some((j) => j.status !== 'completed') && run.isConnected) setTimeout(() => { if (run.isConnected) toggleSteps(run, true); }, 5000);
   } catch (e) {
