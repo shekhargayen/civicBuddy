@@ -23,7 +23,7 @@ The job runs on GitHub Actions in a **private** repository.
 | Trigger | Schedule | What it starts |
 |---|---|---|
 | **Weekly backup** (green) | Every Sunday 02:00 IST | The full backup (steps 1–8) |
-| **Storage watch** | Every 15 minutes, inside Supabase | Measures storage; starts the storage check below only when needed |
+| **Storage watch** | Every 15 minutes, and instantly after each upload above 95%, inside Supabase | Measures storage; starts the storage check below only when needed |
 | **Storage check** (purple) | When the watch asks, plus every 6 hours as a fallback | Checks how full Supabase storage is (see below) |
 | Manual | "Run workflow" button on GitHub | Either mode, optionally as a **dry run** that changes nothing |
 
@@ -42,13 +42,14 @@ in Supabase (`storage_watch_tick()`, section 6 of
 `../Dashboard/supabase/setup.sql`) measures storage every 15 minutes and asks
 GitHub to start this workflow through the API. A workflow started that way
 runs within seconds. So the backup starts at most about 15 minutes after
-storage passes 90%:
+storage passes 90%, and within seconds after it passes 95%:
 
 | Storage used | Storage watch does |
 |---|---|
 | below 80% | Nothing |
 | 80–90% | Starts a storage check once a day (it fails on purpose = warning email) |
 | above 90% | Starts the backup; again every 2 hours while still above 90% (every 12 hours after an URGENT failure) |
+| **above 95%** | **Emergency, checked instantly:** after every uploaded photo and every saved survey (database triggers), not only every 15 minutes. Starts the backup at once (it frees space to below 70%); again every 20 minutes while still above 95%. A surveyor's upload is never slowed down or blocked by this check. |
 
 The dashboard's Overview shows **Storage watch** (last check and GitHub's
 answer) and **Next storage check**.

@@ -143,7 +143,7 @@
               <label class="choice"><input type="radio" name="backup-kind" value="weekly:dry"><span><b>◌ Dry run</b><small>Shows what a full backup would do; changes nothing.</small></span></label>
             </div>
             <button class="btn primary" id="backup-start" type="button">▶ Start</button>
-            <p class="muted small">Schedule: full backup every Sunday 02:00 IST · Supabase checks storage every 15 minutes and starts the backup itself above 90% (warning email above 80%).</p>
+            <p class="muted small">Schedule: full backup every Sunday 02:00 IST · Supabase checks storage every 15 minutes and starts the backup itself above 90% (warning email above 80%); above 95% it starts the backup instantly, right after the upload that crossed it.</p>
             <p class="small" id="watch-status"></p>
           </div>
           <div class="card">

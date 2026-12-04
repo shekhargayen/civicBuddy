@@ -81,6 +81,10 @@ alter table public.data_exports enable row level security;
 --      above 90%    start the backup now (it frees space down to 70%);
 --                   again every 2 hours while still above 90%
 --                   (every 12 hours after an URGENT failure)
+--      above 95%    EMERGENCY: checked on every photo upload and every
+--                   saved survey, not only every 15 minutes; the backup is
+--                   started at once, and again every 20 minutes while
+--                   still above 95%
 --    Needs the Vault secret "github_token" (BackUp/README.md, section 1).
 --    Run this whole section again after any change; it is safe to repeat.
 create extension if not exists pg_cron with schema pg_catalog;
@@ -101,7 +105,9 @@ create table if not exists public.storage_watch (
 alter table public.storage_watch enable row level security;
 insert into public.storage_watch (id) values (1) on conflict (id) do nothing;
 
-create or replace function public.storage_watch_tick()
+-- source: 'schedule' (every 15 minutes) or 'upload' (a photo or survey was
+-- just saved; acts only above 95% and never slows or blocks the upload).
+create or replace function public.storage_watch_run(source text)
 returns void
 language plpgsql
 security definer
@@ -115,11 +121,24 @@ declare
   resp record;
   token text;
   kind text;
+  urgent boolean;
   wait interval := interval '2 hours';
 begin
   select coalesce(sum((metadata->>'size')::bigint), 0) into used from storage.objects;
   pct := round(used * 100 / limit_bytes, 1);
-  select * into w from public.storage_watch where id = 1 for update;
+  if source = 'upload' and pct <= 95 then
+    return;   -- the usual case: nothing to do, no lock taken
+  end if;
+
+  if source = 'upload' then
+    -- Many uploads at once: one of them is enough to act.
+    select * into w from public.storage_watch where id = 1 for update skip locked;
+  else
+    select * into w from public.storage_watch where id = 1 for update;
+  end if;
+  if not found then
+    return;
+  end if;
 
   -- GitHub's answer to the last request (204 = workflow started).
   if w.request_id is not null then
@@ -133,7 +152,7 @@ begin
           || coalesce(resp.status_code::text, 'no answer') || ' '
           || left(coalesce(resp.error_msg, resp.content, ''), 200);
         -- Not started: try again on the next check.
-        if w.request_kind = 'backup' then
+        if w.request_kind like '%backup' then
           w.backup_requested_at := null;
         else
           w.warning_requested_on := null;
@@ -146,11 +165,17 @@ begin
     end if;
   end if;
 
-  if pct > 90 then
-    -- Nothing left to free last time: do not start (and email) every 2 hours.
-    if exists (select 1 from public.backup_runs
-               where run_at > now() - interval '12 hours'
-                 and status = 'failed' and message like 'URGENT%') then
+  -- Nothing left to free last time: do not start (and email) again soon.
+  urgent := exists (select 1 from public.backup_runs
+                    where run_at > now() - interval '12 hours'
+                      and status = 'failed' and message like 'URGENT%');
+  if pct > 95 then
+    wait := case when urgent then interval '12 hours' else interval '20 minutes' end;
+    if w.backup_requested_at is null or w.backup_requested_at < now() - wait then
+      kind := 'emergency backup';
+    end if;
+  elsif pct > 90 then
+    if urgent then
       wait := interval '12 hours';
     end if;
     if w.backup_requested_at is null or w.backup_requested_at < now() - wait then
@@ -170,7 +195,8 @@ begin
       w.last_result := 'Missing Vault secret github_token: cannot start the ' || kind;
     else
       -- mode=check: backup.py measures again; above 90% it runs the full
-      -- backup and frees space, 80-90% it sends the warning.
+      -- backup and frees space to below 70%, 80-90% it sends the warning.
+      -- (pg_net sends the request right after this transaction commits.)
       w.request_id := net.http_post(
         url := 'https://api.github.com/repos/shekhargayen/civicBuddy/actions/workflows/backup.yml/dispatches',
         body := jsonb_build_object('ref', 'main',
@@ -184,8 +210,9 @@ begin
         timeout_milliseconds := 20000);
       w.request_kind := kind;
       w.requested_at := now();
-      w.last_result := 'Asked GitHub to start the ' || kind;
-      if kind = 'backup' then
+      w.last_result := 'Asked GitHub to start the ' || kind
+        || case when source = 'upload' then ' (storage passed 95% during an upload)' else '' end;
+      if kind like '%backup' then
         w.backup_requested_at := now();
       else
         w.warning_requested_on := (now() at time zone 'utc')::date;
@@ -206,8 +233,56 @@ begin
   where id = 1;
 end;
 $$;
+revoke all on function public.storage_watch_run(text) from public, anon, authenticated;
+grant execute on function public.storage_watch_run(text) to service_role;
+
+-- The 15-minute check.
+create or replace function public.storage_watch_tick()
+returns void
+language sql
+security definer
+set search_path = public
+as $$ select public.storage_watch_run('schedule'); $$;
 revoke all on function public.storage_watch_tick() from public, anon, authenticated;
 grant execute on function public.storage_watch_tick() to service_role;
+
+-- The instant check after uploads. Any error is swallowed: a surveyor's
+-- upload must never fail because of the storage watch.
+create or replace function public.storage_watch_on_upload()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  begin
+    perform public.storage_watch_run('upload');
+  exception when others then
+    raise warning 'storage watch: %', sqlerrm;
+  end;
+  return null;
+end;
+$$;
+revoke all on function public.storage_watch_on_upload() from public, anon, authenticated;
+
+-- After every saved survey (the app uploads the photos first, then saves it).
+drop trigger if exists civicbuddy_storage_watch on public.surveys;
+create trigger civicbuddy_storage_watch
+  after insert or update on public.surveys
+  for each statement execute function public.storage_watch_on_upload();
+
+-- After every uploaded photo, if Supabase allows triggers on storage.objects
+-- (if not, the surveys trigger above and the 15-minute check still work).
+do $$
+begin
+  drop trigger if exists civicbuddy_storage_watch on storage.objects;
+  create trigger civicbuddy_storage_watch
+    after insert on storage.objects
+    for each statement execute function public.storage_watch_on_upload();
+exception when insufficient_privilege then
+  raise notice 'No permission for a trigger on storage.objects: using the surveys trigger only.';
+end;
+$$;
 
 -- Every 15 minutes (same name again = the job is updated, not duplicated).
 select cron.schedule('civicbuddy-storage-watch', '*/15 * * * *',

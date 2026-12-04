@@ -556,7 +556,14 @@ def full_run(trigger: str) -> int:
                               "switched off (FREE_SPACE=0); turn it on or free space by hand.")
         if percent > CLEAN_PERCENT:
             log(f"Above {CLEAN_PERCENT}%: freeing space until below {FREE_TO_PERCENT}%")
-            freed_to = free_space(surveys, photos, used, state, work)
+            # Surveyors may have uploaded more while the backup ran: measure
+            # again so the space freed brings storage really below 70%.
+            used_now, _ = storage_usage()
+            if used_now != used:
+                log(f"Storage now {mb(used_now)} (changed during the backup)")
+            freed_to = free_space(surveys, photos, used_now, state, work)
+            if not DRY_RUN:
+                freed_to, _ = storage_usage()   # real usage after freeing
 
         REPORT.update(
             surveys=len(surveys), photos=len(photos),
