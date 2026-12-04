@@ -159,24 +159,38 @@ def send_email(subject: str, lines: list, force: bool = False) -> bool:
     body = "".join(f"<p>{h.escape(line)}</p>" for line in lines) + (
         f'<p><a href="{DASHBOARD_URL}">Open the CivicBuddy dashboard</a>'
         + (f' · <a href="{h.escape(link)}">this run on GitHub</a>' if link else "") + "</p>")
-    try:
-        r = requests.post(
+    def post(recipients):
+        return requests.post(
             "https://api.resend.com/emails", timeout=30,
             headers={"Authorization": f"Bearer {RESEND_API_KEY}", "Content-Type": "application/json"},
             json={"from": "CivicBuddy Backup <onboarding@resend.dev>",
-                  "to": to,
+                  "to": recipients,
                   "subject": subject, "html": body, "text": text})
+
+    def reason(r):
+        try:
+            err = r.json()
+            return f"{err.get('name', '')}: {err.get('message', '')}"
+        except ValueError:
+            return r.text[:200]
+
+    try:
+        r = post(to)
+        if r.status_code == 403:
+            # Without a verified domain Resend only delivers to the account's
+            # own address, and names it in the refusal: send it there instead.
+            import re
+            m = re.search(r"own email address \((" + EMAIL_RE + r")\)", reason(r))
+            if m and m.group(1).lower() not in [a.lower() for a in to]:
+                log(f"ALERT_EMAIL ({hide_addresses(', '.join(to))}) is not the Resend account's "
+                    f"address; sending to the account's address ({hide_addresses(m.group(1))}) instead")
+                r = post([m.group(1)])
     except requests.RequestException as e:
         log(f"Alert email not sent ({type(e).__name__})")
         return False
     if r.status_code >= 400:
-        # Resend's message, with any email address hidden (public logs).
-        try:
-            err = r.json()
-            detail = f"{err.get('name', '')}: {err.get('message', '')}"
-        except ValueError:
-            detail = r.text[:200]
-        log(f"Alert email not sent: Resend {r.status_code} {hide_addresses(detail)[:300]}")
+        # Resend's message, with any email address masked (public logs).
+        log(f"Alert email not sent: Resend {r.status_code} {hide_addresses(reason(r))[:300]}")
         log(f"ALERT_EMAIL is {hide_addresses(', '.join(to))}")
         return False
     EMAILED = True
