@@ -4,7 +4,6 @@
 const SUPABASE_URL = 'https://cloibccvjophbgybklut.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_2MGV36gT3YY6aLlnFpBqQA_oe6ZE2fJ';
 const REPO_URL = 'https://github.com/shekhargayen/civicBuddy';
-const SITE_URL = 'https://civicbuddy.onrender.com/';
 
 const client = supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 const $ = (id) => document.getElementById(id);
@@ -178,21 +177,14 @@ function renderOverview() {
   const [watchCls, watchText] = watchInfo(data.watch, data.watchError);
   const lastBuild = releaseWorkflow[0];
   const health = [
-    ['Supabase', 'ok', 'Database and storage reachable'],
-    ['GitHub', 'ok', 'Releases and workflows reachable'],
     lastBuild && ['Last app build', state(lastBuild.status, lastBuild.conclusion)[0], `${lastBuild.conclusion ?? lastBuild.status} · ${ago(lastBuild.created_at)}`],
     ['Storage watch', watchCls, watchText],
     ['Next storage check', 'info', nextCheckText(), 'next-check'],
     lastJob && ['Last backup job', state(lastJob.status, lastJob.conclusion)[0], `${lastJob.conclusion ?? lastJob.status} · ${ago(lastJob.created_at)}`],
     ['Next weekly backup', 'info', when(nextSunday().toISOString())],
-    ['Free space automatically', data.freeSpace ? 'ok' : 'idle', data.freeSpace ? 'On' : 'Off'],
   ].filter(Boolean);
   $('health').innerHTML = health.map(([name, cls, text, id]) =>
-    `<li><i class="dot ${cls}"></i><b>${esc(name)}</b><small${id ? ` id="${id}"` : ''}>${esc(text)}</small></li>`).join('') +
-    '<li id="site-health"><i class="dot idle pulse"></i><b>Website</b><small>checking…</small></li>';
-  fetch(SITE_URL, { mode: 'no-cors', cache: 'no-store' })
-    .then(() => { $('site-health').innerHTML = '<i class="dot ok"></i><b>Website</b><small>civicbuddy.onrender.com online</small>'; })
-    .catch(() => { $('site-health').innerHTML = '<i class="dot bad"></i><b>Website</b><small>not reachable</small>'; });
+    `<li><i class="dot ${cls}"></i><b>${esc(name)}</b><small${id ? ` id="${id}"` : ''}>${esc(text)}</small></li>`).join('');
 
   $('latest-release').innerHTML = latest
     ? `<div class="rel-mini"><b style="font-size:20px">${esc(latest.tag)}</b>
