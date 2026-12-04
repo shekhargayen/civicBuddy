@@ -872,7 +872,6 @@ function popupGallery(el, items) {
 
 let photoItems = [];
 let photoFiltered = [];
-let photoObserver = null;
 async function loadPhotos() {
   if (photoItems.length) return;
   $('photo-grid').innerHTML = '<p class="empty">Loading…</p>';
@@ -898,31 +897,39 @@ function dayLabel(key) {
   return new Date(`${key}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
 }
 
-// Photos grouped by day (newest first); each day's photos load only when it scrolls into view.
+// Photos grouped by day, newest first. Only the latest day is shown;
+// "Load more" adds the next day each time.
+let photoGroups = [];
+let photoDaysShown = 0;
 function filterPhotos() {
   const sv = $('photo-survey').value, kind = $('photo-kind').value, clean = $('photo-clean').value;
   photoFiltered = photoItems.filter((x) => (!sv || x.survey === sv) && (!kind || x.kind === kind) &&
     (!clean || (clean === 'none' ? !x.clean : x.clean === clean)));
   $('photo-title').textContent = `Photos · ${photoFiltered.length}`;
-  $('photo-more').hidden = true;
-  photoObserver?.disconnect();
-  if (!photoFiltered.length) { $('photo-grid').innerHTML = '<p class="empty">No photos match.</p>'; return; }
-  const groups = [];
+  $('photo-grid').innerHTML = '';
+  photoGroups = [];
+  photoDaysShown = 0;
   photoFiltered.forEach((x, i) => {
     const k = dayKey(x.date);
-    if (!groups.length || groups[groups.length - 1].key !== k) groups.push({ key: k, from: i, to: i });
-    groups[groups.length - 1].to = i;
+    if (!photoGroups.length || photoGroups[photoGroups.length - 1].key !== k) photoGroups.push({ key: k, from: i, to: i });
+    photoGroups[photoGroups.length - 1].to = i;
   });
-  $('photo-grid').innerHTML = groups.map((g) => `<section class="ph-day" data-from="${g.from}" data-to="${g.to}">
-      <h3>${esc(dayLabel(g.key))} <small class="muted">${g.to - g.from + 1} photos</small></h3>
-      <div class="photo-grid-day" style="min-height:${Math.ceil((g.to - g.from + 1) / 5) * 180}px"></div></section>`).join('');
-  photoObserver = new IntersectionObserver((entries) => entries.forEach((en) => {
-    if (!en.isIntersecting) return;
-    photoObserver.unobserve(en.target);
-    renderDay(en.target);
-  }), { rootMargin: '400px 0px' });
-  $('photo-grid').querySelectorAll('.ph-day').forEach((d) => photoObserver.observe(d));
+  if (!photoGroups.length) { $('photo-grid').innerHTML = '<p class="empty">No photos match.</p>'; $('photo-more').hidden = true; return; }
+  showNextDay();
 }
+
+function showNextDay() {
+  const g = photoGroups[photoDaysShown++];
+  if (!g) return;
+  $('photo-grid').insertAdjacentHTML('beforeend', `<section class="ph-day" data-from="${g.from}" data-to="${g.to}">
+      <h3>${esc(dayLabel(g.key))} <small class="muted">${g.to - g.from + 1} photos</small></h3>
+      <div class="photo-grid-day"><p class="empty">Loading…</p></div></section>`);
+  renderDay($('photo-grid').lastElementChild);
+  const next = photoGroups[photoDaysShown];
+  $('photo-more').hidden = !next;
+  if (next) $('photo-more').textContent = `Load more · ${dayLabel(next.key)} (${next.to - next.from + 1} photos)`;
+}
+$('photo-more').addEventListener('click', showNextDay);
 
 async function renderDay(sec) {
   const from = Number(sec.dataset.from), to = Number(sec.dataset.to);
