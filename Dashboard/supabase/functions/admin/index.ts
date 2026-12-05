@@ -301,6 +301,16 @@ async function liveRuns() {
   return [running, queued, waiting].flatMap((r) => r?.workflow_runs ?? []).map(runView);
 }
 
+// Last check of Supabase's storage watch, for the Live jobs card (small and
+// fast: it is read every 2 seconds around each quarter hour).
+async function watchStatus(admin: any) {
+  const { data, error } = await admin.from("storage_watch")
+    .select("checked_at, storage_percent, used_mb, last_result, requested_at, request_kind")
+    .eq("id", 1).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
 // How long each job and step took in the last successful run of the same
 // workflow (seconds), so the Live jobs card can show a time-based progress
 // bar and an estimate of the time left.
@@ -609,6 +619,7 @@ Deno.serve(async (req) => {
         });
       }
       if (action === "live") return json(await liveRuns());
+      if (action === "watch") return json(await watchStatus(admin));
       if (action !== "runJobs" && action !== "runEstimate") return json({ error: "Viewers can only see Map, Photos and Releases" }, 403);
     }
 
@@ -618,6 +629,7 @@ Deno.serve(async (req) => {
       case "runEstimate": return json(await runEstimate(Number(p.runId)));
       case "workflows": return json(await workflows());
       case "live": return json(await liveRuns());
+      case "watch": return json(await watchStatus(admin));
       case "requestExport": return json(await requestExport(admin, email, !!p.fresh));
       case "exportStatus": return json(await exportStatus(admin, p.id));
       case "healthReport": return json(await healthReport(admin));

@@ -213,9 +213,9 @@ function renderLive(live) {
   const key = live.map((r) => `${r.id}:${r.status}`).sort().join(',');
   if (key === liveKey) return;
   liveKey = key;
-  $('live-card').hidden = !live.length;
-  if (!live.length) return;
-  $('live-count').textContent = `${live.length} running`;
+  liveJobs = live.length;
+  updateLiveCard();
+  if (!live.length) { $('live-runs').innerHTML = ''; return; }
   runList($('live-runs'), live);
   $('live-runs').querySelectorAll('.run').forEach((el) => {
     const run = live.find((r) => String(r.id) === el.dataset.run);
@@ -227,6 +227,75 @@ function renderLive(live) {
     box.innerHTML = '<div class="step muted">Loading steps…</div>';
     trackLive(el, run);
   });
+}
+
+// Live card visibility and count: GitHub jobs + the Supabase storage check.
+let liveJobs = 0;
+let watchLive = false;
+function updateLiveCard() {
+  const n = liveJobs + (watchLive ? 1 : 0);
+  $('live-card').hidden = !n;
+  $('live-count').textContent = `${n} running`;
+}
+
+// Supabase's storage check (every quarter hour) as a live job: it appears
+// when the check is due, follows it until Supabase records the result, shows
+// the result for 20 seconds and goes away. The check itself takes
+// milliseconds; most of the bar is the wait for Supabase's scheduler.
+let watchTimer = null;
+function scheduleWatchLive() {
+  clearTimeout(watchTimer);
+  const due = nextStorageCheck();
+  watchTimer = setTimeout(() => { runWatchLive(due); scheduleWatchLive(); }, due - Date.now() + 500);
+}
+
+function watchItem(icon, title, sub, pct, label, done) {
+  const [cls, sym] = icon;
+  $('live-watch').innerHTML = `<div class="run"><div class="run-head" style="cursor:default">
+      <span class="run-icon ${cls}">${sym}</span>
+      <div class="run-title"><b>${esc(title)}</b><small>${esc(sub)}</small></div></div>
+    <div class="live-progress"><div class="wf-progress"><div class="wf-bar ${done ? cls : 'info live'}"><i style="width:${pct}%"></i></div><b>${pct}%</b></div>
+    <div class="muted small">${esc(label)}</div></div></div>`;
+}
+
+async function runWatchLive(due) {
+  if (document.hidden || $('shell').hidden || watchLive) return;
+  watchLive = true;
+  updateLiveCard();
+  const at = due.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const title = 'Storage check (Supabase)';
+  const sub = `scheduled · ${at} · every 15 minutes`;
+  const since = due.getTime() - 2000;
+  let w = null;
+  for (let i = 0; i < 20 && !w; i++) {         // up to about 40 seconds
+    watchItem(state('in_progress'), title, sub, Math.min(85, 10 + i * 8),
+      i < 2 ? 'Waiting for Supabase to start the check…' : 'Measuring storage in Supabase…', false);
+    try {
+      const r = await api('watch');
+      if (r?.checked_at && new Date(r.checked_at).getTime() >= since) w = r;
+    } catch { /* try again */ }
+    if (!w) await sleep(2000);
+  }
+  if (w) {
+    const pct = Number(w.storage_percent);
+    const acted = w.requested_at && new Date(w.requested_at).getTime() >= since;
+    const broken = /refused|Missing|No answer/.test(w.last_result || '');
+    const what = acted ? w.last_result
+      : broken ? w.last_result
+      : pct <= 80 ? 'below 80%, nothing to do'
+      : pct <= 90 ? 'warning already sent today'
+      : 'backup already started recently';
+    const icon = broken ? ['bad', '✕'] : pct > 90 ? ['warn', '!'] : ['ok', '✓'];
+    watchItem(icon, title, sub, 100, `${pct}% used (${w.used_mb} MB) · ${what}`, true);
+    // Health rows (Storage watch, Next storage check) show the new check.
+    if (role !== 'viewer' && data) { data.watch = { ...(data.watch || {}), ...w }; renderOverview(); }
+  } else {
+    watchItem(['bad', '✕'], title, sub, 100, 'No result from Supabase: the storage watch may have stopped', true);
+  }
+  await sleep(20000);
+  $('live-watch').innerHTML = '';
+  watchLive = false;
+  updateLiveCard();
 }
 
 // Time-based progress: each job and step weighs what it took in the last
@@ -859,6 +928,7 @@ async function start(session) {
   $('gate').hidden = true; $('shell').hidden = false;
   if (role !== 'viewer') { renderOverview(); renderBackups(); }
   pollLive();
+  scheduleWatchLive();
   renderReleases();
   $('updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
   if ([...(data.backupWorkflow || []), ...(data.releaseWorkflow || [])].some((r) => r.status !== 'completed')) pollTimer = setTimeout(load, 10000);
