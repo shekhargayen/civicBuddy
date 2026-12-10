@@ -273,17 +273,26 @@ class _HomeScreenState extends State<HomeScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Survey Management',
+                _userName.isEmpty ? 'Welcome back' : 'Welcome back, ${_userName.split(' ').first}',
                 style: Theme.of(context).textTheme.headlineSmall
                     ?.copyWith(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
               Text(
-                'Start a new survey or review your previous surveys.',
+                'Your work helps build cleaner communities.',
                 style: Theme.of(context).textTheme.bodyLarge
                     ?.copyWith(color: colorScheme.onSurfaceVariant),
               ),
               const SizedBox(height: 24),
+              Text(
+                'YOUR WORKSPACE',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: colorScheme.primary,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.2,
+                ),
+              ),
+              const SizedBox(height: 12),
               _SurveyActionCard(
                 icon: Icons.play_circle_outline,
                 title: 'Start Survey',
@@ -354,7 +363,7 @@ class _SurveyActionCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
-        side: BorderSide(color: colorScheme.outlineVariant),
+        side: BorderSide(color: colorScheme.outlineVariant.withValues(alpha: 0.55)),
       ),
       child: InkWell(
         onTap: onTap,

@@ -1,0 +1,567 @@
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{tocloft}
+% Contents: every line has dots and the same plain page-number font;
+% section titles stay bold, with a little space before each.
+\renewcommand{\cftsecleader}{\cftdotfill{\cftdotsep}}
+\renewcommand{\cftsecpagefont}{\normalfont}
+\setlength{\cftbeforesecskip}{6pt}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{url}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\graphicspath{{figures/}}
+\urlstyle{same}
+\definecolor{civicblue}{HTML}{244C66}
+\setlength{\textwidth}{6.4in}
+\setlength{\oddsidemargin}{0.05in}
+\setlength{\evensidemargin}{0.05in}
+\setlength{\topmargin}{-0.2in}
+\setlength{\headheight}{0pt}
+\setlength{\headsep}{0pt}
+\setlength{\textheight}{9.1in}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\emergencystretch}{1em}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\begin{document}
+
+%=====================================================================
+% Front page
+%=====================================================================
+\begin{titlepage}
+\centering
+\vspace*{0.6in}
+{\LARGE\bfseries Jadavpur University\par}
+\vspace{0.4em}
+{\large Department of Computer Science and Engineering (AI \& DS)\par}
+\vspace{1.4in}
+{\large\color{civicblue}\bfseries Project Report\par}
+\vspace{0.6em}
+{\Huge\bfseries CivicBuddy\par}
+\vspace{0.4em}
+{\Large Field surveys of garbage hotspots\par}
+\vspace{0.8em}
+{\color{civicblue}\rule{0.6\textwidth}{0.8pt}\par}
+\vspace{1.2in}
+{\large Submitted by\par}
+\vspace{0.3em}
+{\Large\bfseries Shekhar Gayen\par}
+\vspace{1.2em}
+\begin{tabular}{@{}ll@{}}
+Roll No: & 002510502029\\
+Semester: & Third Semester\\
+Session: & 2025--2027\\
+\end{tabular}
+\vfill
+{\large Under the supervision of\par}
+\vspace{0.3em}
+{\Large\bfseries Professor Sarbani Roy\par}
+\vspace{0.3em}
+Department of Computer Science and Engineering, Jadavpur University\par
+\vspace{1.2em}
+Kolkata, India \quad\textbullet\quad December 2026
+\end{titlepage}
+
+% Contents on one page: no paragraph spacing between its lines, and no
+% page number (numbering starts at 1 on the Introduction).
+\pagenumbering{gobble}
+\begingroup
+\setlength{\parskip}{0pt}
+\tableofcontents
+\endgroup
+\clearpage
+\pagenumbering{arabic}
+
+%=====================================================================
+\section{Introduction}\label{sec:intro}
+%=====================================================================
+
+\subsection{The problem with garbage}
+
+Anyone who walks through a busy Indian neighbourhood knows the places where rubbish collects: the corner beside a bus stop, the vacant plot behind a market, the stretch of footpath where a dustbin used to be. These places rarely appear by accident. They form where waste is produced faster than it is collected, where there is no bin, or where people have simply got used to dumping. The World Bank estimates that the world produced about 2.01 billion tonnes of municipal solid waste in 2016, and expects this to reach about 3.40 billion tonnes by 2050, with much of the growth in fast-growing cities of South Asia and Africa~\cite{whatawaste}. A large share of that waste in low- and middle-income countries is still dumped in the open or burned.
+
+The harm from an uncollected heap goes well beyond the smell. Food waste attracts rats, stray animals and flies. Plastic bags and containers hold rainwater, where mosquitoes breed, which matters in a city such as Kolkata where dengue returns every monsoon. Loose plastic blocks drains, so streets flood after heavy rain. Heaps that are set on fire release smoke into the air that people nearby breathe. Waste spilling onto the road narrows it for pedestrians and traffic, and a street that looks neglected tends to collect even more rubbish, because people take the existing heap as a sign that dumping there is acceptable. Waste pickers and sanitation workers, who handle all of this by hand, carry most of the health risk.
+
+There is also a problem of information. A municipality can only fix what it knows about. Complaints usually arrive one at a time, by phone or through an app, often with a photo but rarely with a consistent description. Two people may describe the same spot very differently, and a photo shows the scene at one moment and from one angle. Whether a dustbin was available, whether the road was blocked, how often the site gets dirty and what residents think are usually not recorded at all. Without records that are collected the same way at every place, and repeated over time, it is hard to tell which places are getting worse, whether a new bin helped, or how one area compares with another.
+
+\subsection{Related work}
+
+\paragraph{Citizen reporting apps.} Several platforms let residents report civic problems. FixMyStreet, run by mySociety in the United Kingdom, lets anyone put a pin on a map, describe a problem such as fly-tipping and send it to the right council~\cite{fixmystreet}. In India, the Swachhata app of the Ministry of Housing and Urban Affairs lets citizens post a photo of a garbage spot as a complaint for the local body to resolve, and the government's annual Swachh Survekshan survey ranks cities on cleanliness~\cite{swachh}. These tools are good at collecting complaints, but each complaint is a one-off message about one problem. They are not designed for a surveyor who visits many points in an area and records the same set of facts at each one.
+
+\paragraph{Citizen science and mapping.} OpenLitterMap asks volunteers to photograph litter and tag what it is, building an open, geotagged map of litter~\cite{openlittermap}. It shows the value of geotagged photos with structured tags, though its focus is on individual items of litter rather than on the condition of a place and the people who live around it.
+
+\paragraph{Survey tools.} General data collection tools such as Open Data Kit (ODK)~\cite{odk} and KoboToolbox are widely used for field surveys, and they work offline. They are flexible, but a garbage survey still has to be designed from scratch on top of them, including photo limits, photo-level tags, bilingual questions, interviews linked to a location, and the backup and storage management needed when hundreds of photos arrive every week.
+
+\paragraph{Detecting garbage in images.} On the computer vision side, SpotGarbage used a convolutional network on a smartphone to detect garbage in street photos from India, with the GINI dataset~\cite{spotgarbage}. TrashNet~\cite{trashnet} and TACO~\cite{taco} provide images of individual waste items for sorting and detection. Most of this work trains and tests on images from the same collection. How well such models work on photos taken by surveyors in the field, in ordinary light, with roads, walls and shadows in the frame, is less often measured.
+
+\subsection{Contribution of this project}
+
+CivicBuddy brings these pieces together for one task: recording garbage hotspots carefully enough that the same place can be found again, compared over time and, eventually, given a score. This project contributes the following.
+
+\begin{itemize}
+\item \textbf{A survey app built for the street.} An Android app in which each survey point records GPS coordinates and accuracy, the time, up to ten waste photos and three landmark photos, and five standard questions in English and Bengali. Citizen interviews are recorded with their own location. Work survives a dropped connection through drafts and an upload queue (Section~\ref{sec:survey}).
+\item \textbf{A real field dataset.} A pilot in south Kolkata produced 12 surveys, 95 points, 528 photos and 12 interviews, collected in the same structured way (Section~\ref{sec:pilot}).
+\item \textbf{A test of image models on field photos.} Ten lightweight image classifiers were trained on images from online sources and then tested on the pilot photos. Their accuracy fell from 87--95\% to 52--61\%, which shows how far curated images are from real survey photos (Section~\ref{sec:ml}).
+\item \textbf{A novel self-managing backup.} The whole project runs on free plans. The backup copies every record and original photo to Google Drive, checks it, and then frees space in Supabase by replacing old photos with small previews. Supabase itself watches its storage every 15 minutes, and instantly above 95\%, starts the backup when needed, and emails the team. A full export can still give back every original photo, and proves it (Section~\ref{sec:novel}).
+\item \textbf{A website and an admin dashboard.} A public website handles the app download, the privacy notice and data downloads, and is indexed by Google. An admin dashboard shows the map, photos, releases, backups, live GitHub jobs with progress bars, and a one-click health check (Sections~\ref{sec:website} and~\ref{sec:dashboard}).
+\item \textbf{The groundwork for a civic score.} All of the above is the data and the infrastructure needed for the main goal described next: a weighted model that gives an area a civic cleanliness score.
+\end{itemize}
+
+%=====================================================================
+\section{Problem statement}\label{sec:problem}
+%=====================================================================
+
+Today there is no simple and trustworthy way to say how clean a particular area really is. Complaints and photos show single problems at single moments, and they do not tell us how an area compares with others or whether it is getting better or worse. The aim of this project is to fill that gap: \textbf{to calculate a civic score for a particular area, which shows its actual cleanliness, from the data collected on the ground, and to show that score in both the mobile app and the web app.}
+
+The score is to be calculated by a weighted model. All the data that CivicBuddy collects in an area goes into this model as input, from both the surveyor and the citizens:
+
+\begin{itemize}
+\item \textbf{Surveyor data, for every survey point:} the answers to the five questions (visual cleanliness, type of waste, odour, road blockage and dustbin status), the waste photos and their cleanliness tags, the landmark photos, the location, the GPS accuracy and the time of the visit.
+\item \textbf{Citizen interview data, for every interview:} the answers to all seven questions (how often the place gets dirty, whether sweepers come regularly, where the garbage comes from, whether complaints are acted on, whether CCTV would help, how the residents rate the municipality, and whether they would join a clean-up drive), together with the person's age, gender and occupation, the location and the time.
+\end{itemize}
+
+Each of these inputs gets a weight in the model, depending on how much it says about the real condition of the place. The model combines them into one score for the area, from 0 (very poor) to 100 (clean and well looked after). Recent visits should count more than old ones, and a point recorded with an accurate location should count more than an uncertain one.
+
+The weights should not be guessed. They should be learned from the survey data itself, by comparing the model's score with how surveyors actually rate the same places. In this way the data also shows which inputs really matter and which matter little.
+
+To reach this goal, the project has to solve the following problems:
+\begin{enumerate}
+\item Collect the same, complete set of information at every place, with its location and time, even when the phone loses its connection.
+\item Keep all the data, especially the photos, safe and available while running on free plans with limited storage.
+\item Find out whether an image model can judge cleanliness from real field photos, so that photos can be part of the score.
+\item Learn the weights of the model from the data, calculate the civic score of each area, and show it in the mobile app and on the website.
+\end{enumerate}
+
+This report covers the first three in detail. The fourth is the main future work, and the data and tools described here are the foundation for it.
+
+\clearpage
+%=====================================================================
+\section{Methodology}\label{sec:method}
+%=====================================================================
+
+CivicBuddy has five parts that work together: the Android app that surveyors use, Supabase for sign-in, the database and photo storage, Google Drive for the backup, GitHub Actions for builds and scheduled jobs, and a website on Render with a public site and an admin dashboard. This section follows a survey from the moment it is recorded on a phone to the point where it is safely backed up and visible on the dashboard. The app, website, dashboard and workflows described here are from CivicBuddy version \texttt{1.8.30+46} at revision \texttt{e507851}~\cite{civicbuddy}.
+
+\subsection{Recording a survey}\label{sec:survey}
+
+A photo of rubbish beside a road captures the scene at one moment. A return visit also needs the location, the date and details that may be outside the frame, such as whether a public dustbin was available. CivicBuddy puts these details in a single survey point on Android. A survey can include several points and interviews. After upload, its records can be viewed on a map or downloaded for analysis. Surveyors need internet access to sign in, submit a survey and open shared records. If reception drops during a visit, a surveyor with a usable session can keep the work on the phone and upload it later.
+
+After signing in with Google, the surveyor opens \textit{Start Survey}. At each stop, \textit{Add Point} records the coordinates, time and the phone's reported GPS accuracy, when available. A surveyor can attach up to ten waste photos and three landmark photos to the same point. Giving a landmark a name and type makes the stop easier to find again.
+
+The five questions at a point cover cleanliness, waste type, odour, road blockage and dustbin status. They are available in English and Bengali. The answers apply to the whole point. A surveyor can also tag individual photos when different pictures show different conditions.
+
+Citizen interviews have a separate form with seven bilingual questions. Each record has its own location and time, along with the person's age, gender and occupation. The form leaves out the person's name. To finish, the surveyor needs at least one point, answers at every point and at least one completed interview. Once those checks pass, the surveyor can upload or save the survey to the queue.
+
+\subsubsection{Location and area names}
+
+CivicBuddy listens for location fixes and keeps the most accurate one the phone reports. A reading of 10\,m or better is accepted straight away. After eight seconds, a reading of 25\,m or better is enough. At 25 seconds the app takes the best reading it has, even if the reported accuracy is worse than 25\,m. If the phone has returned nothing by then, the app shows an error.
+
+The area name is looked up separately. The app tries the phone's geocoder first, then Nominatim~\cite{osm}. A failed lookup leaves the coordinates in place under \textit{Unknown Area}, so the app can try the name again later.
+
+\subsubsection{Saving work through a connection drop}
+
+\textit{Save to Drafts} keeps an unfinished survey on the phone. The app saves photo copies with the draft and writes the JSON to a temporary file before renaming it into place. A completed survey can wait in the upload queue if the network check or the upload fails. The app checks the queue on opening the home screen and when it detects a Wi-Fi connection while running. The surveyor can also start a queued upload manually.
+
+The uploader prepares the photos first and sends them one by one. Each photo is compressed to roughly 0.5--1\,MB before upload, and a small thumbnail of a few tens of kilobytes is uploaded next to it (Section~\ref{sec:egress}). It writes the survey row after the files are in Supabase. The pause button waits until the current file finishes. If an upload is retried on the same screen, the app can skip photos it remembers sending. A new attempt from the queue may send them again, using the same object paths and the same account and survey IDs.
+
+\subsection{Where the data goes}\label{sec:data}
+
+\begin{table}[htbp]
+\centering
+\caption{Where each part of CivicBuddy runs}
+\label{tab:components}
+\begin{tabularx}{\textwidth}{@{}p{0.25\textwidth}Y@{}}
+\toprule
+Component & Role\\
+\midrule
+Flutter Android app & Captures surveys, keeps drafts, submits records, and presents map and history views.\\
+Supabase & Provides Google authentication, the PostgreSQL survey table, a private photo bucket, and the storage and egress watches that check storage and downloads every 15 minutes.\\
+Render website & Hosts the home page with APK download guidance, the privacy notice, the authenticated export page and the admin dashboard.\\
+Supabase Edge Function & Checks whether a dashboard user is allowed in and carries out the actions that need GitHub or the service key.\\
+GitHub Actions & Runs release checks, builds and verifies signed APKs, runs backups, builds full exports and redeploys the website.\\
+Google Drive & Holds dated survey exports, the original photos, full exports, and backup logs and state.\\
+Resend & Sends the backup's alert emails.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+An uploaded survey has one database row. Its \texttt{survey\_data} field holds the points and interviews. Photos live in the private \texttt{survey-photos} bucket, so the row only needs to store their paths. The map gets shared records through \texttt{map\_surveys} and shows different markers for points and interviews. Lists and map markers show each photo's small thumbnail, and the full photo is only downloaded when it is opened. Photos are fetched with short-lived signed links and kept on the phone afterwards (Section~\ref{sec:egress}). The survey history screen only requests the active account's own records.
+
+The browser export starts with the surveys that Supabase returns for the signed-in user. From there, a user can download a ZIP with JSON and CSV files for the survey records, points, photos, landmarks and interviews. Image files are optional and are left out unless the user ticks the box. The page shows how much the photos would add before they are chosen, and asks for confirmation above 50\,MB. If a photo download fails, its name goes into \texttt{README.txt} inside the ZIP. The CSV files have a UTF-8 marker so spreadsheet software can read the Bengali text correctly. Which surveys appear on the export page depends on the permissions deployed in Supabase. The photos in this ZIP come straight from Supabase, so a photo that the backup has already shrunk (Section~\ref{sec:backup}) arrives as its small preview. Admins who need the full-size originals use the full export described in Section~\ref{sec:fullexport}.
+
+\subsection{Android releases}\label{sec:releases}
+
+A push to the main branch with a new version in \texttt{pubspec.yaml} can start a release. GitHub Actions runs Flutter analysis and the tests, builds the APK and checks its signing certificate. It publishes a versioned file and a second copy named \texttt{CivicBuddy.apk} for the latest-download link. The app checks GitHub Releases for updates and opens Android's installer after the download. Installation still needs the user's approval. Firebase notifications are available when the release job has the required credentials.
+
+Many surveyors do not update every time. Someone who is on version 1.8.24 when 1.8.25, 1.8.26, 1.8.27 and 1.8.28 come out should not have to install four updates one after another. The app therefore reads the list of recent releases and always offers the newest one. Every APK contains the whole app, not a patch on the previous version, so Android can move from any older version straight to the latest in a single install. Since version 1.8.29 the update popup also lists what changed in every version the user skipped, newest first, under a heading such as ``What's new since v1.8.24 (4 versions)'', with the note that one update installs all of them. To keep that list meaningful for surveyors, the release notes now include only changes to the Android app itself; changes to the website, dashboard or backup are left out. The phone notifications sent with each release all carry the same tag, so a new one replaces the previous one instead of piling up, and a phone that missed several releases shows a single notification for the newest version.
+
+\subsection{Novel feature: a backup that looks after itself}\label{sec:novel}
+
+Photos are by far the largest part of the data. A single survey with many points can add more than 100\,MB, and Supabase's free plan allows 1,000\,MB of storage in total. Paying for a larger plan is one answer; this project instead built a backup that keeps the data safe and keeps storage under the limit without anyone having to watch it. Nothing quite like it was found in the survey tools reviewed above, which either assume paid storage or leave the problem to the user. Its main ideas are: every original goes to Google Drive and is checked before anything is touched; old photos in Supabase are then replaced by small previews at the same address, so nothing in the app or website breaks; the database watches its own storage and starts the backup itself; the team is told by email; and the originals can always be recovered, with proof that they are the originals.
+
+\subsubsection{Backup and storage limits}\label{sec:backup}
+
+A full backup runs every Sunday at 02:00 IST (Figure~\ref{fig:backup}). Between those runs, storage is checked against a budget of 1,000\,MB. Up to 80\% nothing happens. Between 80\% and 90\% the team gets a warning email, at most once a day. Past 90\% a full backup starts straight away and then frees space. Figure~\ref{fig:backup} shows the first design, in which GitHub ran this check every six hours. The check now runs inside Supabase every 15 minutes, for the reason explained in Section~\ref{sec:watch}.
+
+The full run checks access to Supabase and Drive, then exports the survey rows to JSON and five CSV files. It uses rclone to fill gaps in Drive and refresh photos whose sizes have changed. For a photo already replaced by a preview, verification checks Drive against the recorded size of the original. The job also checks the exported row count. It keeps the latest 12 dated database exports plus the earliest retained export from each month. The original photos in Drive are outside that rotation.
+
+With \texttt{FREE\_SPACE=1}, a verified backup above 90\% can free storage by replacing some older Supabase photos with smaller previews of about 50\,KB. The script starts with the oldest surveys and leaves surveys from the last seven days alone. Before it touches a photo, it checks that the original is in Drive at exactly the same size, and it makes the preview from that Drive copy rather than downloading the photo again from Supabase. The preview is written at the existing Supabase path, so the survey, the map and the website can still find the image. The job aims for 70\% usage or lower and reports an urgent failure if usage stays above 90\%. A record of every shrunk photo and its original size is kept in Drive, and the backup will never copy a preview-sized file over a larger original that is already there, even if that record is lost.
+
+The protection window started at 30 days, and that turned out to be too long. On 3 December 2026 storage reached 93\% (925 of 1,000\,MB). The scheduled check started a full backup on its own, as intended, and verified all 788 photos and 18 surveys in Drive. It then stopped without freeing anything, because almost all of the space was taken by photos from the previous 30 days, and those were protected. The run ended with the urgent message. After the window was shortened to seven days, the following runs completed successfully, and storage came down from 925 to 699\,MB (70\%). Cleanup is now switched on. All of this runs on Supabase's and GitHub's servers, so nobody's computer needs to be on for the 90\% rule to work.
+
+\begin{figure}[p]
+\centering
+\includegraphics[width=\textwidth,height=0.84\textheight,keepaspectratio]{Backup flowchart.png}
+\caption{Scheduled backup, verification and optional storage cleanup.}
+\label{fig:backup}
+\end{figure}
+
+\subsubsection{Moving the storage check into Supabase}\label{sec:watch}
+
+The next day showed a weakness in the schedule itself. GitHub treats scheduled workflows as best effort: a run can start hours late, or not at all, and the slots at the top of the hour are the busiest. The run history showed that the ``every six hours'' check had been running only once a day since 30 November, sometimes several hours late, and one run had waited 19 hours in the queue. On 4 December the check at 14:55 IST found storage at 70\%. Two large surveys were uploaded within the next hour, and storage rose to 92.7\%. The next check never ran, so for several hours nothing was watching while storage kept filling.
+
+The clock was therefore moved into the database. A small SQL function, run every 15 minutes by Supabase's built-in scheduler (\texttt{pg\_cron}), adds up the size of every stored file and decides what to do. When something is needed, it asks GitHub to start the backup workflow through GitHub's API, using a token kept in Supabase's encrypted Vault. A workflow started this way runs within seconds, unlike a scheduled one. Above 90\% the function starts the backup, and tries again after two hours if storage is still that high. Between 80\% and 90\% it starts a check once a day, which sends the warning. It records the time of every check, the storage level and GitHub's answer, so a refused request (for example after the token has expired) is visible and is retried on the next check. GitHub's six-hour schedule was kept as a fallback, moved to 23 minutes past the hour.
+
+Fast uploads raised one more concern. If several surveyors submit at once, storage could go from 90\% to full within 15 minutes, and once it is full, new photos cannot be uploaded. So above 95\% the check no longer waits for the clock. Database triggers run it after every saved survey and after every uploaded photo, and the backup starts the moment the upload that crossed 95\% is saved. While storage stays above 95\% it is started again every 20 minutes. The check takes a few milliseconds, and any error inside it is caught, so it can never slow down or block a surveyor's upload. Surveys that do fail to upload still wait in the app's upload queue. Because uploads can continue while a backup is running, the script now measures storage again just before it frees space, so that it really ends near 70\% and not 70\% of an older, smaller figure.
+
+Replacing the 15-minute clock with a flag that is set only when storage crosses 95\% was also considered. It was kept as it is because something still has to measure storage to set such a flag; the check is a single sum over about a thousand file records inside the database, costs nothing on the free plan and contacts GitHub only when action is needed; and the clock is what sends the 80\% warning and the 90\% backup on a quiet day with no uploads, and what retries a request that GitHub refused.
+
+The change was tested the same evening. At 23:00 IST the new check found storage above 90\% and asked GitHub to start the backup, and GitHub started it. More photos had arrived by then, and the backup measured 97\% when it began. It verified the backup and freed space down to 709.9\,MB (71\%). It stopped just above 70\% because every photo older than seven days had already been shrunk, and the rest were protected. This shows the limit of the current approach: with heavy use, photos from a single week can fill most of the free plan. Making photos smaller in the app before upload is the long-term fix.
+
+\subsubsection{Alert emails}
+
+Warnings used to reach the team in a roundabout way: the script deliberately ended the run with an error, and GitHub sent its usual ``workflow failed'' email. These emails are easy to miss, and depend on each person's GitHub notification settings. The backup now sends its own emails through Resend, an email service with a free tier. There are three kinds: a warning when storage passes 80\% (at most once a day), a note when space has been freed above 90\% that gives the level before and after, and an alert when any backup or check fails, marked URGENT when there was nothing left to free. Each email links to the dashboard and to the GitHub run. A \texttt{test-email} mode sends a test from the Workflows section or from GitHub. Once a warning has been emailed, the run no longer fails on purpose, so the dashboard shows it as a warning rather than an error.
+
+Two details came up while setting this up. Without a domain of its own, Resend sends from \texttt{onboarding@resend.dev} and only to the address of the Resend account, so the script reads that address from Resend's refusal and sends there. And because the repository and its run logs are public, an email address is never written to the log in full; it is shortened to a form such as \texttt{sh\ldots(14)@gmail.com}, enough to tell two addresses apart without revealing either.
+
+\subsubsection{Keeping downloads within the free plan}\label{sec:egress}
+
+Storage is not the only limit of the free plan. Supabase also counts \emph{egress}, the amount of data sent out of the project, and allows 5\,GB of it per billing cycle. CivicBuddy's cycle starts on the 11th of each month. In the cycle that ended on 10 December 2026 the usage page showed 6.9\,GB of 5\,GB (138\%), while storage was only at 68\%. Supabase then started a grace period until 5 January 2027: if the project is still over its quota after that, requests to it can be refused with an error, which would stop surveys from being submitted.
+
+Reading the code showed why. Every place that showed a photo, however small, downloaded the full photo of 0.5--1\,MB: the 110-pixel tiles in the app's survey history, the photo carousel on the app's map, the dashboard's photo grid and its map popups. Nothing was kept between visits. Because the photos are private, each view asks for a new signed link, and to the phone and the browser a new link looks like a new file, so opening the same screen again downloaded every photo again. Each download from the export page that included every photo came to about 0.7\,GB. At around 1\,MB a photo, some 7,000 photo views are enough to use 7\,GB in a month.
+
+Three changes followed. First, every photo now has a thumbnail stored next to it, for example \texttt{photo\_1.thumb.jpg} beside \texttt{photo\_1.jpg}. It is about 480 by 360 pixels and 10--30\,KB, a few percent of the size of the full photo. The app uploads it together with the photo, and lists, grids and map popups show the thumbnail; the full photo is downloaded only when someone opens it. For the photos taken before this change, the backup script makes the missing thumbnails from the originals in Google Drive, so making them costs no Supabase egress. On 10 December it made 967 of them; 22 more were waiting for their originals to reach Drive and are made by the next backup. Thumbnails are not copied to Drive and are not part of the backup's checks, since they can always be made again. Second, photos are now kept after the first download, under their storage path rather than the changing link: on the phone in a disk cache (up to 3,000 thumbnails and 250 full photos), and in the dashboard in the browser's own cache (all thumbnails and the latest 200 full photos). Both caches are emptied at sign-out, because the photos belong to the signed-in account. Third, the export page leaves photos out by default, as described in Section~\ref{sec:data}.
+
+Together these should cut the data used for each photo shown in a list by around 95\%, and to almost nothing when the same photo is shown again. The figure already used cannot be lowered, as the counter only resets at the start of the next billing cycle, so the effect shows from the cycle that began on 11 December. Phones still on an older version keep downloading full photos until they update, which is one more reason for the update popup described in Section~\ref{sec:releases}.
+
+\paragraph{An egress watch.} Fixing the cause is not enough without a way to see the next overrun coming, so egress got a watch of its own, built like the storage watch (Section~\ref{sec:watch}). The difficulty is that Supabase does not report egress to code. There is no API for it, the database cannot see it, and Supabase's request logs do not record how many bytes each response carried; on the free plan they are also kept for only one day. The figure exists only on the usage page of Supabase's website.
+
+The watch therefore counts the downloads CivicBuddy makes itself. Whenever the app (from version 1.8.30), the dashboard, the data download page, the backup or the full export downloads a photo from Supabase, it adds the number of bytes to a small table of daily totals, through a database function that accepts only signed-in users and the backup's service key. The app and the dashboard collect their bytes and send them every 15 to 30 seconds, so counting costs one small request rather than one per photo. Every 15 minutes, between the storage checks, a scheduled function adds up the current billing cycle and acts on the level:
+
+\begin{itemize}
+\item below 80\% of 5\,GB, nothing happens;
+\item from 80\% to 95\%, the team gets a warning email, once per cycle;
+\item from 95\%, \emph{low-data mode} starts and the team is emailed. The app and the dashboard show only thumbnails and photos that are already on the phone or in the browser; opening a full photo shows its thumbnail with a note saying when full photos come back, and the data download page switches its photo option off. Full exports, which read the originals from Google Drive, still work. The mode ends by itself when the new cycle starts.
+\end{itemize}
+
+The emails are sent the same way as the storage warnings: the database asks GitHub to start the backup workflow, now in an \texttt{egress} mode, and the script sends the email through Resend.
+
+On the dashboard, egress has its own gauge on the Overview, next to the storage gauge and drawn the same way, so the two limits of the free plan can be read side by side. It shows the share of the 5\,GB used, for example ``24.3\%, 1.22 of 5\,GB'', in green below 80\%, amber up to 95\% and red from 95\%, with a label that reads Normal, Warning or Low-data mode. Below the gauge are the dates of the billing cycle, whether the figure is CivicBuddy's own estimate or has been set from Supabase's, how much each part downloaded (for example ``app 0.90\,GB, dashboard 0.30\,GB, backup 0.01\,GB''), and when the watch last checked. The health check reports the level as well.
+
+Because the watch counts only what CivicBuddy itself downloads, it reads lower than Supabase's own figure. It misses the survey data sent to the map and the dashboard, sign-in, and phones still on app versions older than 1.8.30. Photos make up most of the egress, so the estimate should be close, but to keep it honest the dashboard has a button that takes the figure from Supabase's usage page. The entered figure replaces the estimate for the rest of the cycle, and the watch keeps adding new downloads on top of it.
+
+The first night showed why this button is needed. Right after the watch was set up, the gauge read 0\% while Supabase's usage page read 139\%. Both were right. The watch can only count downloads made after it exists, and it had not counted any yet. Supabase's figure covered the whole cycle that began on 11 November, including the 6.9\,GB of full photos from before the thumbnails. That cycle was most likely still running: the watch, like Supabase's servers, works in UTC, and 11 December had begun in India but not yet in UTC, so the reset was still a few hours away. The plan is to enter Supabase's figure once the new cycle has started, after which the gauge and the usage page should agree. Like the storage watch, all of this runs inside Supabase and GitHub, so it works with nobody's computer switched on.
+
+\subsubsection{Full export with original photos}\label{sec:fullexport}
+
+Once older photos have been shrunk, the originals are kept in two places: recent photos are still full size in Supabase, and every older original is in Drive. The normal download page only reads Supabase, so it cannot give the originals of older photos. For that, an admin can ask for a \emph{full export}, either from the website's download page or from the dashboard. The request starts a separate GitHub workflow. It writes the survey data in the same JSON and CSV layout as the normal download, with one folder per survey, and then collects every photo. It takes the Drive copy first, because that is always the original. A photo that is not in Drive yet has to be new, since nothing is shrunk before its original is safely backed up, so it is still full size in Supabase and is taken from there.
+
+Before packing the ZIP, the job checks every photo against its known original size: the size recorded when it was shrunk, or its current size in Supabase if it was never shrunk. The result gives the count, for example ``788 of 788 photos verified original'', and any photo that fails the check is named in the ZIP's \texttt{README.txt}. This gives a clear answer to whether any image in the export has lost quality, instead of relying on the process being right.
+
+The ZIP is saved in a private Drive folder, and only the account that owns the backup can open it. Sharing it with ``anyone with the link'' was considered and turned down, because the file holds every answer, GPS location and interview from the project. Exports are deleted after seven days. At the time of writing, the full export had been built and checked for errors but had not yet been run on the real data.
+
+\subsection{The website}\label{sec:website}
+
+The public website at \url{https://civicbuddy.onrender.com} is made of plain HTML, CSS and JavaScript pages, served as a Render static site. Render rebuilds the site on every push to GitHub, and a small workflow asks Render to redeploy whenever the dashboard files change, so the live site never falls behind the code.
+
+\subsubsection{Home page}
+
+The home page is the first thing a new surveyor sees. It explains the app in four steps, from standing at a street corner to having a survey report, lists the main features, and shows that every question is available in English and Bengali. A short section explains that survey data stays private to the project. The download button always points to the latest APK on GitHub Releases, so the page never has to be edited when a new version comes out.
+
+Because the APK is installed from outside the Play Store, Android shows several warnings that can put people off: allowing installs from the browser, a risk warning, Play Protect, and the update prompt. The home page has an illustrated guide with a screenshot for each of these, so a surveyor can install or update the app without help.
+
+\subsubsection{Privacy and download pages}
+
+The privacy page sets out what the app and its backup collect, where it is stored, who can see it and how to get in touch. The download page (\texttt{data.html}) is where surveyors get the data. They sign in with the same Google account they use in the app, choose surveys, decide whether to include photos, and download the ZIP described in Section~\ref{sec:data}. A progress bar shows the size and progress of the download. The page also explains that photos older than seven days come as previews. Admins see one more card on this page, for the full export with original photos (Section~\ref{sec:fullexport}).
+
+\subsubsection{Search engines and Google Search Console}\label{sec:seo}
+
+For the first weeks the site did not appear in Google, even when searching for the app's own name. Moving the whole site to a framework such as Next.js was considered and turned down. Next.js helps sites whose content is built by JavaScript in the browser, but CivicBuddy's pages are already plain HTML, which Google can read directly. The real problems were missing information on the pages, and the fact that Google had never been told the site existed.
+
+\paragraph{Changes to the pages.} The home page title was just ``CivicBuddy''. It became ``CivicBuddy -- Garbage Hotspot Survey App with GPS \& Photos'', and the description now names the platform, the main features and the two languages. Each public page declares its canonical address, so Google treats \texttt{https://civicbuddy.onrender.com/} as the one official version. Open Graph tags give a preview card with the app icon when the link is shared on WhatsApp or LinkedIn. A block of structured data (schema.org \texttt{MobileApplication}) tells Google that CivicBuddy is a free Android app and where to download it. A \texttt{robots.txt} file allows the site to be crawled but keeps \texttt{/dashboard/} out, and points to a sitemap that lists the public pages.
+
+\paragraph{Verifying the site.} Search Console offers two kinds of property. A \emph{domain} property is verified with a DNS record, which is not possible here because the site lives on Render's \texttt{onrender.com} domain, and the first attempt failed for that reason. A \emph{URL-prefix} property for \texttt{https://civicbuddy.onrender.com/} worked instead. Search Console supplied a \texttt{google-site-verification} meta tag, which was added to the home page. The tag has to stay there, or Search Console stops trusting the site.
+
+\paragraph{What Search Console reported.} Table~\ref{tab:gsc} sums up the results. The sitemap was read on the day it was submitted. The home page first showed ``Discovered -- currently not indexed'', which means Google knew the address from the sitemap but had not visited it yet. After an indexing request it was crawled the same afternoon by Google's smartphone crawler, and the status changed to ``URL is on Google''. Google accepted the declared canonical address and confirmed that the page is served over HTTPS. The privacy page was indexed in the same way.
+
+\begin{table}[htbp]
+\centering
+\caption{Google Search Console results, 4 December 2026}
+\label{tab:gsc}
+\begin{tabularx}{\textwidth}{@{}p{0.3\textwidth}Y@{}}
+\toprule
+Item & Result\\
+\midrule
+Verification & Passed (URL-prefix property, HTML meta tag)\\
+Sitemap \texttt{sitemap.xml} & Success; 3 pages discovered at first, 2 after the correction below\\
+Home page & Indexed; crawled by Googlebot smartphone; crawl, fetch and indexing allowed; canonical accepted; HTTPS\\
+Privacy page & Indexed\\
+Download page (\texttt{data.html}) & Indexing request rejected, as intended (\texttt{noindex})\\
+Dashboard & Not crawled (blocked in \texttt{robots.txt} and marked \texttt{noindex})\\
+Referring pages & None detected\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+One request was rejected. The download page carries a \texttt{noindex} tag on purpose, since it is a sign-in page with nothing useful for searchers, but it had also been listed in the sitemap. Google followed the tag and refused the request. The page was taken out of the sitemap so the two no longer contradict each other. People still reach it from the home page.
+
+\paragraph{Ranking.} Being indexed only means that the pages can appear in results; where they appear is a separate question. A search for the name together with the app's purpose, such as ``CivicBuddy garbage survey app'', has little competition and should find the site soon after indexing. The name on its own is harder, because other apps and projects are also called CivicBuddy. General phrases such as ``garbage survey app'' or ``waste mapping app'' compete with older, well-linked sites, and usually take weeks or months. Search Console's ``Referring pages: None detected'' points to the main weakness: no other site links to CivicBuddy yet.
+
+The plan for improving the ranking is, roughly in order of effect: link to the site from the GitHub repository, LinkedIn and a university or department page; share it with surveyors and students so that people search for it and visit it; add a short written section to the home page about how the app maps garbage hotspots and where it has been used, so the page contains the words people actually search for; and later move to the project's own domain, such as \texttt{civicbuddy.in}, which tends to rank better than a free subdomain. Search Console's \emph{Performance} report shows which searches lead to the site and will be used to check whether these steps help. No ranking positions are reported here, because the site had only just been indexed when this report was written.
+
+\subsection{The admin dashboard}\label{sec:dashboard}
+
+The dashboard at \url{https://civicbuddy.onrender.com/dashboard/} lets the project team look after the whole system from one place, without opening Supabase, GitHub and Google Drive separately. It is another static page on the same site, so it costs nothing extra to host. Anything that needs a secret goes through a Supabase Edge Function called \texttt{admin}. The page sends the signed-in user's token with every request, and the function checks that the email belongs to an owner or to someone who has been given access. Everyone else is refused. The GitHub token and the Supabase service key stay inside the function and never reach the browser.
+
+\subsubsection{Who can use it}
+
+There are three levels of access. \emph{Owners} are set in the function's configuration and cannot be removed from the dashboard. \emph{Admins} can do everything an owner can, including starting releases and backups, deleting surveys and blocking users. \emph{Viewers} only see the map, the photos and the releases, and cannot start or change anything. Owners and admins add people in the Access section by entering a Google email and choosing a role; adding the same email again changes its role. Someone who signs in without access is told so, and can switch to another Google account from the same screen, which opens Google's account chooser.
+
+\subsubsection{Sections}
+
+Table~\ref{tab:dashboard} lists the sections. Each one has its own address, such as \texttt{\#map} or \texttt{\#photos}, so the browser's back and forward buttons move between sections instead of leaving the dashboard, and a section can be opened directly from a link.
+
+\begin{table}[htbp]
+\centering
+\caption{Dashboard sections}
+\label{tab:dashboard}
+\begin{tabularx}{\textwidth}{@{}p{0.2\textwidth}Y@{}}
+\toprule
+Section & What it does\\
+\midrule
+Overview & Totals for surveys, points, photos, users and storage; a storage gauge marked at 80\% and 90\%; an egress gauge beside it marked at 80\% and 95\%, with the billing cycle, the downloads counted per source and a button to correct the estimate from Supabase's own figure; a short health list with the last app build, when the storage watch last checked and what it did, a countdown to the next check, the last backup job and the next weekly backup; the latest release and the last backups; the one-click health check.\\
+Releases & Starts a new app version by entering its number and follows the build step by step. A release history sorts every change into the part of CivicBuddy it touched (Android app, home page, data download page, privacy page, dashboard, database, backup, build, documentation); app changes are grouped by the version that shipped them, with its date and download count, and the others by the day they went live.\\
+Backup \& checks & Starts a full backup, a storage check or a dry run (choose one, then press Start); turns automatic cleanup on or off; lists every run with its storage level; builds a full export.\\
+Surveys & A searchable table of all surveys, with the option to delete one.\\
+Map & Every survey point on a map, coloured by cleanliness. A point's popup, styled as frosted glass like the app, steps through thumbnails of all of that point's photos and landmark photos, and a tap opens the photo full size.\\
+Photos & All photos grouped by the day they were taken, newest first, shown as thumbnails and kept in the browser after the first visit. Only the latest day loads at first, and \emph{Load more} adds one earlier day at a time. Photos can be filtered by survey, type and cleanliness tag.\\
+Users & App users, with the option to block an account.\\
+Workflows & Every GitHub workflow with its jobs, progress and recent runs, and a ``Run workflow'' window (admins only).\\
+Access & Who can use the dashboard, and in which role.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{Following jobs as they run}
+
+Releases, backups, exports and website deploys all run on GitHub, so the dashboard has to show what GitHub is doing. A \emph{Live jobs} card appears at the top of every page while any workflow is queued or running, for viewers as well as admins. The page asks every 15 seconds whether something has started, and every 5 seconds while a job runs, so a push or a scheduled backup shows up without reloading the page. Each job has a progress bar with a percentage, the name of the step that is running and an estimate of the time left, such as ``about 3 min left'', and lists its steps with a tick as each one finishes. Counting finished steps would give a poor bar for the backup, because one step does almost all the work, and the bar would sit at about 70\% for ten minutes. Instead, each step is weighted by how long it took in the last successful run of the same workflow, and the running step moves forward with the clock. It slows down near its usual length and never shows 100\% before the job has really finished. Replayed against a real backup run, the bar showed 43\% halfway through and 84\% at 88\% of the time. When the job ends, the card disappears and the rest of the page refreshes with the new numbers. Checking pauses while the browser tab is hidden, to avoid needless requests.
+
+The storage check that Supabase runs every quarter hour (Section~\ref{sec:watch}) also appears in the Live jobs card. The check itself takes only milliseconds inside the database, so the dashboard shows it from the moment it is due, waits for Supabase to record it, and then shows the result for 20 seconds, for example ``71\% used (709.9\,MB), below 80\%, nothing to do''. If the check starts a backup, the backup then appears below it as a GitHub job with its own progress bar.
+
+The Workflows section shows each workflow much as GitHub does. Its jobs are drawn as boxes, and jobs that depend on each other are joined by arrows: the Flutter workflow, for example, shows \texttt{build} leading to \texttt{release}, while the backup and deploy workflows have a single job each. The dependencies are read from the workflow files themselves, so a new workflow appears without any change to the dashboard. A progress bar with a percentage shows the share of finished steps, and names the step that is running. Clicking a job lists its steps and links to the full log on GitHub. The ``Run workflow'' window offers the same choices as GitHub's, such as the backup mode and the dry-run box. The Flutter workflow cannot be started by hand, so its window asks for the new version number and starts a release instead.
+
+\subsubsection{Health check}
+
+The health check on the Overview tests the whole system with one click and writes a report. On the server side it checks that the database answers, that the photo bucket can be listed, how full storage is and how much space is left, that the sign-in service responds, the result and age of the last full backup and the last storage check, whether the storage watch has checked in the last 40 minutes and whether GitHub accepted its last request, whether automatic cleanup is on, the last run of every workflow, that the latest release has an APK attached, and that the home page, dashboard and app icon load. From the browser it checks that the map data loads with the admin's own sign-in and that a photo actually opens. It also starts a backup dry run, which changes nothing, and follows it to the end.
+
+The report opens with an overall verdict and the number of healthy, warning and failed checks. It then gives the app's figures (current version, users, surveys, points, photos, interviews, storage used and storage remaining) and a line for every check, with its detail and the time it took. The app build and the website deploy are not run again, because that would publish a release or redeploy the site; their last run is checked instead, and the report says so. The check keeps running if its window is closed, and the button reopens it. The finished report can be saved as an HTML file.
+
+\subsection{The Kolkata pilot}\label{sec:pilot}
+
+From 29 October to 5 November 2026, two surveyors completed 12 surveys in south Kolkata. They recorded 95 points, took 528 photographs and completed 12 interviews. Most points were in Jadavpur (64) and Garfa (17). The phones reported a location accuracy for 54 points. The median of those estimates was 13\,m, and the highest was 25\,m.
+
+\begin{table}[htbp]
+\centering
+\caption{Selected observations from the pilot}
+\label{tab:pilot}
+\begin{tabularx}{\textwidth}{@{}Yr@{}}
+\toprule
+Observation & Count\\
+\midrule
+Points without an available dustbin & 82 of 95\\
+Points with plastic recorded as the waste category & 37 of 95\\
+Points rated mildly or very dirty & 42 of 95\\
+Interviewees who reported that the site becomes dirty daily & 10 of 12\\
+Interviewees willing to take part in a community clean-up & 11 of 12\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+At 82 of the 95 stops there was no available dustbin. Of the 12 people interviewed, 10 said the site became dirty every day. With most stops in two neighbourhoods, these figures describe the places visited. The 528 photos from those visits were also used in the image evaluation that follows.
+
+\clearpage
+%=====================================================================
+\section{Experiments and results}\label{sec:results}
+%=====================================================================
+
+The civic score in Section~\ref{sec:problem} needs an image model that can tell a clean place from a dirty one in a surveyor's photo. Before building the score, it was worth finding out how well existing lightweight models do on real field photos. This section reports that experiment.
+
+\subsection{Image classification evaluation}\label{sec:ml}
+
+\subsubsection{Setup}
+Ten lightweight classifiers (Table~\ref{tab:ml}) were fine-tuned from ImageNet weights for binary clean/dirty classification on an image collection obtained from online sources (2\,226 training images: 1\,207 clean, 1\,019 dirty, split 80/20 for training and validation; 1\,200 test images, 600 per class). Training used $224\times224$ inputs, flips, rotations and colour jitter, AdamW (learning rate $10^{-4}$, weight decay $10^{-4}$), learning-rate reduction on plateau, up to 20 epochs with early stopping (patience 5), on an Apple M4 GPU. The trained weights were then evaluated, without retraining, on the 528 pilot photographs. Ground truth was the point's \emph{visual cleanliness} answer: ``Very Clean'' $\rightarrow$ clean (286 photos), ``Mildly Dirty'' or ``Very Dirty'' $\rightarrow$ dirty (242 photos).
+
+\subsubsection{Results}
+Table~\ref{tab:ml} and Fig.~\ref{fig:acc} compare held-out test accuracy with field accuracy. All models dropped from 87--95\% to 52--61\%. MNASNet was best on field photos (60.8\% per photo, 64.2\% per point by majority vote), and MobileNetV3-Large best on the original test set (95.0\%). Inference cost was about 20\,ms per image for every model on the M4 GPU.
+
+\begin{table}[H]
+\centering
+\caption{Accuracy on the original test set and on pilot photographs}
+\label{tab:ml}
+\scriptsize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & Test & \multicolumn{3}{c}{Pilot photographs} \\
+\cmidrule(l){3-5}
+Model & acc.\,\% & acc.\,\% & macro-F1 & point acc.\,\% \\
+\midrule
+MNASNet~\cite{mnasnet} & 91.92 & \textbf{60.80} & \textbf{0.602} & \textbf{64.21} \\
+MobileNetV3-Large~\cite{mobilenetv3} & \textbf{95.00} & 59.85 & 0.596 & 55.79 \\
+MobileNetV2~\cite{mobilenetv2} & 93.25 & 59.66 & 0.592 & 56.84 \\
+EfficientNet-B0~\cite{efficientnet} & 92.00 & 57.58 & 0.571 & 61.05 \\
+ShuffleNetV2~\cite{shufflenetv2} & 93.33 & 56.44 & 0.563 & 57.89 \\
+EfficientNetV2-B0~\cite{efficientnetv2} & 89.75 & 55.87 & 0.544 & 56.84 \\
+RegNetY-400MF~\cite{regnet} & 91.08 & 54.92 & 0.547 & 54.74 \\
+MobileNetV4-Conv-M~\cite{mobilenetv4} & 87.25 & 53.41 & 0.514 & 49.47 \\
+RepViT-M0.9~\cite{repvit} & 92.75 & 53.41 & 0.531 & 53.68 \\
+MobileNetV3-Small~\cite{mobilenetv3} & 91.08 & 51.70 & 0.497 & 49.47 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  xbar, width=0.95\columnwidth, height=7.2cm,
+  bar width=3pt, xmin=40, xmax=100,
+  xlabel={Accuracy (\%)}, xlabel style={font=\scriptsize},
+  symbolic y coords={V3-Small,RepViT,V4-Conv-M,RegNetY,EffV2-B0,ShuffleV2,Eff-B0,V2,V3-Large,MNASNet},
+  ytick=data, yticklabel style={font=\tiny}, xticklabel style={font=\tiny},
+  legend style={font=\tiny, at={(0.98,0.02)}, anchor=south east},
+  enlarge y limits=0.06
+]
+\addplot coordinates {(91.08,V3-Small) (92.75,RepViT) (87.25,V4-Conv-M) (91.08,RegNetY) (89.75,EffV2-B0) (93.33,ShuffleV2) (92.00,Eff-B0) (93.25,V2) (95.00,V3-Large) (91.92,MNASNet)};
+\addplot coordinates {(51.70,V3-Small) (53.41,RepViT) (53.41,V4-Conv-M) (54.92,RegNetY) (55.87,EffV2-B0) (56.44,ShuffleV2) (57.58,Eff-B0) (59.66,V2) (59.85,V3-Large) (60.80,MNASNet)};
+\legend{Original test set, Pilot photographs}
+\end{axis}
+\end{tikzpicture}
+\caption{Accuracy drop from the original test set to field photographs.}
+\label{fig:acc}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.82\textwidth,height=0.75\textheight,keepaspectratio]{survey_confusion.png}
+\caption{Per-photo confusion matrices on the 528 pilot photographs (Mildly Dirty counted as dirty).}
+\label{fig:cm}
+\end{figure}
+
+\subsubsection{Analysis}
+The confusion matrices (Fig.~\ref{fig:cm}) show the dominant error: photographs of points rated ``Very Clean'' are classified as dirty (e.g.\ 150 of 286 for MobileNetV3-Large and 202 of 286 for MobileNetV3-Small), whereas ``Very Dirty'' photographs are recognised well (31--40 of 44 across models). Two causes are likely. First, \emph{domain shift}~\cite{datasetshift}: the field photographs are wide street scenes with roads, walls, shadows and clutter taken with phone cameras, unlike the curated training images, so ordinary streets resemble the ``dirty'' class. Second, \emph{label granularity}: the pilot labels are per point, so all 5--10 photographs of a point inherit one rating even when individual photographs show a clean or a dirty part of the scene. The per-photo cleanliness tags introduced in v1.8.25 address the second cause by providing photo-level labels; fine-tuning on survey photographs with a split by survey (to avoid leakage between photographs of the same spot) is the natural next step for the first.
+
+\subsection{What still needs to be tested}
+
+The repository has tests for photo and landmark tags, photo paths, release parsing, the list of skipped versions shown in the update popup and the login screen. One check still worth doing on a phone is to start a survey while signed in, cut the connection and save a draft. After a restart, resume the draft and finish the survey. Once the phone is back online, check that Supabase has one completed record with all its photos.
+
+For the backup, the next check is to run the first full export on the real data, confirm that every photo is reported as original, and open a sample of them. The 90\% rule of the storage watch has worked on real data, but the instant 95\% trigger has so far only been checked by reading the code; it will be confirmed the first time storage crosses 95\%, when the dashboard should report that it started the backup during an upload. The GitHub token used by the watch has an expiry date, and it will need to be renewed before then. The dashboard's health check and live job view have been checked for errors but should also be tried on a phone-sized screen and with a viewer account. The thumbnails and photo caches were checked with the app's tests and a trial of the thumbnail step, but the real measure is Supabase's egress in the cycle from 11 December to 10 January, which should stay well under 5\,GB and must stay under it for the grace period to end without restrictions. The egress watch is running in Supabase; its email script was tested with stand-ins for Supabase and Resend, while its SQL has so far only been checked by reading it. After a few days its estimate should be compared with Supabase's usage page, and low-data mode will only be seen working if usage really reaches 95\%. The new update popup has been checked against the real list of releases, where a phone on 1.8.24 is offered 1.8.28 with the changes of all four skipped versions; phones that already had 1.8.29 see it for the first time when they are offered 1.8.30. A second round of surveys could cover more neighbourhoods and interview a wider range of residents. Labelling the individual photos would also make it easier to compare each prediction with what that photo actually shows.
+
+
+\clearpage
+%=====================================================================
+\section{Discussion}\label{sec:discussion}
+%=====================================================================
+
+\paragraph{What the pilot shows.} The pilot was small, but the records it produced are consistent: every point has the same five answers, a location with a known accuracy, photos and a time. That consistency is the main thing a civic score needs, and it is what complaint apps and loose photo collections do not provide. The observations themselves are telling. At 82 of 95 stops there was no available dustbin, and 10 of 12 residents said the place became dirty every day. A score that ignores dustbin availability and how often a place gets dirty would miss much of what residents experience. At the same time, the figures come from two surveyors, a single week and mostly two neighbourhoods, so they describe the places visited and should not be read as a picture of Kolkata as a whole.
+
+\paragraph{What the image experiment means for the score.} The sharp fall from 87--95\% to 52--61\% is the most important result for the score. A model that is right about six times in ten on field photos cannot decide a place's score by itself. The errors are also one-sided: clean streets are often called dirty, while very dirty places are recognised well. Used alone, such a model would make every area look worse than it is. This is the reason the score in Section~\ref{sec:problem} is a weighted combination rather than a single model, and why the weights must be learned from field data. The surveyor's answers carry information that the photos do not, such as smell and dustbin availability, and the residents' answers add what no single visit can see, such as how often the place gets dirty, whether sweepers come and whether complaints are acted on, and the photo model should only get as much weight as it earns on real survey photos. Per-photo tags, already in the app, and fine-tuning on survey photos are the two clearest ways to raise that weight.
+
+\paragraph{Running on free plans.} A large part of the work went into problems that only appear when a project actually runs: storage filling up, scheduled jobs that do not start on time, and alerts that nobody sees. Two lessons stand out. First, a schedule run by someone else is not a guarantee. GitHub's best-effort scheduler ran a six-hourly check once a day, and on 4 December this left storage above 90\% with nothing watching. Moving the clock into the database, and starting work only when it is needed, made the system both more reliable and cheaper. Second, freeing space safely depends on being able to prove that the original exists elsewhere. Every step of the cleanup checks sizes against Drive first, and the full export checks them again, so saving storage never risks losing a photo. The weakness that remains is the seven-day protection window: with heavy use, one week of full-size photos can fill most of the free plan, as the 97\% to 71\% run showed. A third lesson is that the limits of a free plan have to be watched together. While all the attention was on storage, downloads passed their own limit unnoticed, because small pictures on screen were full photos underneath and were downloaded again on every visit. Thumbnails and caching fixed this at the source, and an egress watch now does for downloads what the storage watch does for storage. It also shows a limit of building on a hosted service: when the provider does not expose a number, the project has to measure it itself, and the result is an estimate that needs checking against the provider's own figure from time to time.
+
+\paragraph{Other limitations.} The app is installed from outside the Play Store, which brings warnings that may put some surveyors off, despite the guide on the home page. Alert emails can only go to one address until a domain is verified. The website is indexed by Google but has no links from other sites yet, so it will take time to rank for general searches.
+
+
+\clearpage
+%=====================================================================
+\section{Conclusion and future scope}\label{sec:conclusion}
+%=====================================================================
+
+CivicBuddy turns a garbage survey into structured records that can be compared from place to place and over time. The Android app records each point with its location, accuracy, photos, five standard answers and nearby interviews, in English and Bengali, and keeps working through a dropped connection. A pilot in south Kolkata produced 95 points, 528 photos and 12 interviews in this form. A test of ten lightweight image models on those photos showed that accuracy drops from 87--95\% on curated images to 52--61\% on field photos, which shapes how the civic score has to be built. Around the app, the project built a backup that runs entirely on free plans and looks after itself: it keeps every original in Google Drive, frees space in Supabase only after checking the originals, watches storage from inside the database every 15 minutes and instantly above 95\%, emails the team, and can give back every original photo with proof. Thumbnails and photo caching in the app and dashboard keep downloads within the free plan as well, an egress watch warns at 80\% and switches to a low-data mode at 95\%, and the update popup takes any older version straight to the newest while listing everything the user missed. A public website, indexed by Google, and an admin dashboard with live jobs and a health check make the system usable and maintainable by a small team.
+
+The main future work is to build the civic score itself and show it to the people who need it.
+
+\begin{itemize}
+\item \textbf{Train the weighted civic score.} Collect more surveys across more neighbourhoods, ask several surveyors to rate the same places to get a reference rating, and learn the weights of the model described in Section~\ref{sec:problem} from that data, checking them on surveys that were not used for training.
+\item \textbf{Improve the image model on field photos.} Use the per-photo cleanliness tags as labels, fine-tune the best models on survey photos with a split by survey, and then measure how much weight the photo model deserves in the score.
+\item \textbf{Show the score in the app and on the web.} Colour areas on the map by their score in both the mobile app and the website, show how a place's score changes between visits, and let the dashboard list the areas that most need attention.
+\item \textbf{Make photos smaller before upload.} Reducing photos in the app to a few hundred kilobytes would cut storage use several times over, so cleanups would rarely be needed and the seven-day window would stop being a limit.
+\item \textbf{Reach more people.} Publish the app on the Play Store, move the website to the project's own domain, and work with the local municipality so that a low score can lead to a new bin or a changed collection route, and the next survey can show whether it helped.
+\end{itemize}
+
+\clearpage
+\section*{Acknowledgment}
+I would like to thank Professor Sarbani Roy for her guidance and supervision throughout this project, and the surveyors and residents who contributed observations and interviews during the Kolkata pilot.
+
+% References on a page of their own, as numbered section 7.
+\clearpage
+\section{References}\label{sec:references}
+\begingroup
+\small
+\setlength{\parskip}{0pt}
+% The bibliography's own unnumbered heading is dropped (section 7 above is the heading).
+\renewcommand{\section}[2]{}
+\begin{thebibliography}{99}
+\setlength{\itemsep}{2pt}
+
+\bibitem{whatawaste} S. Kaza, L. C. Yao, P. Bhada-Tata, and F. Van Woerden, \emph{What a Waste 2.0: A Global Snapshot of Solid Waste Management to 2050}. Washington, DC, USA: World Bank, 2018.
+
+\bibitem{fixmystreet} mySociety, ``FixMyStreet.'' [Online]. Available: \url{https://www.fixmystreet.com}
+
+\bibitem{swachh} Ministry of Housing and Urban Affairs, Government of India, ``Swachh Bharat Mission (Urban): Swachhata app and Swachh Survekshan.'' [Online]. Available: \url{https://sbmurban.org}
+
+\bibitem{openlittermap} S. Lynch, ``OpenLitterMap.com: Open data on plastic pollution with blockchain rewards (littercoin),'' \textit{Open Geospatial Data, Software and Standards}, vol.~3, no.~6, 2018.
+
+\bibitem{odk} C. Hartung, A. Lerer, Y. Anokwa, C. Tseng, W. Brunette, and G. Borriello, ``Open Data Kit: Tools to build information services for developing regions,'' in \textit{Proc. 4th ACM/IEEE Int. Conf. Information and Communication Technologies and Development (ICTD)}, 2010.
+
+\bibitem{spotgarbage} G. Mittal, K. B. Yagnik, M. Garg, and N. C. Krishnan, ``SpotGarbage: Smartphone app to detect garbage using deep learning,'' in \textit{Proc. ACM Int. Joint Conf. Pervasive and Ubiquitous Computing (UbiComp)}, 2016.
+
+\bibitem{trashnet} M. Yang and G. Thung, ``Classification of trash for recyclability status,'' CS229 project report, Stanford University, 2016.
+
+\bibitem{taco} P. F. Proen\c{c}a and P. Sim\~{o}es, ``TACO: Trash annotations in context for litter detection,'' arXiv:2003.06975, 2020.
+
+\bibitem{civicbuddy} S. Gayen, \emph{CivicBuddy}, mobile application and supporting workflows, revision e507851, 2026. [Online]. Available: \url{https://github.com/shekhargayen/civicBuddy/tree/e507851}
+
+\bibitem{osm} OpenStreetMap contributors, ``OpenStreetMap'' and ``Nominatim usage policy.'' [Online]. Available: \url{https://www.openstreetmap.org}, \url{https://operations.osmfoundation.org/policies/nominatim/}
+
+\bibitem{mnasnet} M. Tan \textit{et al.}, ``MnasNet: Platform-aware neural architecture search for mobile,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2019.
+
+\bibitem{mobilenetv3} A. Howard \textit{et al.}, ``Searching for MobileNetV3,'' in \textit{Proc. IEEE/CVF Int. Conf. Computer Vision (ICCV)}, 2019.
+
+\bibitem{mobilenetv2} M. Sandler, A. Howard, M. Zhu, A. Zhmoginov, and L.-C. Chen, ``MobileNetV2: Inverted residuals and linear bottlenecks,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2018.
+
+\bibitem{efficientnet} M. Tan and Q. V. Le, ``EfficientNet: Rethinking model scaling for convolutional neural networks,'' in \textit{Proc. Int. Conf. Machine Learning (ICML)}, 2019.
+
+\bibitem{shufflenetv2} N. Ma, X. Zhang, H.-T. Zheng, and J. Sun, ``ShuffleNet V2: Practical guidelines for efficient CNN architecture design,'' in \textit{Proc. European Conf. Computer Vision (ECCV)}, 2018.
+
+\bibitem{efficientnetv2} M. Tan and Q. V. Le, ``EfficientNetV2: Smaller models and faster training,'' in \textit{Proc. Int. Conf. Machine Learning (ICML)}, 2021.
+
+\bibitem{regnet} I. Radosavovic, R. P. Kosaraju, R. Girshick, K. He, and P. Doll\'{a}r, ``Designing network design spaces,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2020.
+
+\bibitem{mobilenetv4} D. Qin \textit{et al.}, ``MobileNetV4: Universal models for the mobile ecosystem,'' in \textit{Proc. European Conf. Computer Vision (ECCV)}, 2024.
+
+\bibitem{repvit} A. Wang, H. Chen, Z. Lin, J. Han, and G. Ding, ``RepViT: Revisiting mobile CNN from ViT perspective,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2024.
+
+\bibitem{datasetshift} J. Qui\~{n}onero-Candela, M. Sugiyama, A. Schwaighofer, and N. D. Lawrence, Eds., \textit{Dataset Shift in Machine Learning}. Cambridge, MA, USA: MIT Press, 2009.
+
+\end{thebibliography}
+\endgroup
+\clearpage
+
+\end{document}

@@ -56,3 +56,12 @@ app.*.map.json
 # Built release APKs
 *.apk
 /release/
+
+#DashBoard
+
+
+#model
+/models/
+
+#Data File 
+/CivicBuddy_surveys_2026-11-18/
