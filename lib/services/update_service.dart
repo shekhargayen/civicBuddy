@@ -5,6 +5,14 @@ import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
+/// The changes of one release, as plain lines.
+class VersionChanges {
+  final String version;
+  final List<String> changes;
+
+  const VersionChanges(this.version, this.changes);
+}
+
 class UpdateInfo {
   final bool updateAvailable;
   final String currentVersion;
@@ -12,22 +20,39 @@ class UpdateInfo {
   final String downloadUrl;
   final String releaseNotes;
 
+  /// Every version newer than the installed one, newest first, with its
+  /// changes: a user who skipped several releases sees all of them. Empty
+  /// when the notes could not be read.
+  final List<VersionChanges> skipped;
+
   const UpdateInfo({
     required this.updateAvailable,
     required this.currentVersion,
     required this.latestVersion,
     required this.downloadUrl,
     required this.releaseNotes,
+    this.skipped = const [],
   });
+
+  UpdateInfo withSkipped(List<VersionChanges> skipped) => UpdateInfo(
+    updateAvailable: updateAvailable,
+    currentVersion: currentVersion,
+    latestVersion: latestVersion,
+    downloadUrl: downloadUrl,
+    releaseNotes: releaseNotes,
+    skipped: skipped,
+  );
 }
 
 class UpdateService {
   static const String _repositoryOwner = 'shekhargayen';
   static const String _repositoryName = 'civicBuddy';
 
-  static const String _latestReleaseUrl =
+  // Recent releases, newest first: the latest one to install, plus the
+  // notes of every version the user skipped (one request).
+  static const String _releasesUrl =
       'https://api.github.com/repos/'
-      '$_repositoryOwner/$_repositoryName/releases/latest';
+      '$_repositoryOwner/$_repositoryName/releases?per_page=30';
 
   // Web page that redirects to /releases/tag/<tag>. Unlike the API it has no
   // 60-requests-per-hour limit, which many phones behind one mobile-network
@@ -61,7 +86,7 @@ class UpdateService {
     try {
       final response = await http
           .get(
-            Uri.parse(_latestReleaseUrl),
+            Uri.parse(_releasesUrl),
             headers: const {
               'Accept': 'application/vnd.github+json',
               'Cache-Control': 'no-cache',
@@ -73,13 +98,76 @@ class UpdateService {
         return null;
       }
 
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final data = jsonDecode(response.body);
 
-      return parseLatestRelease(data, currentVersion);
+      return data is List ? parseReleaseList(data, currentVersion) : null;
     } catch (e) {
       return null;
     }
   }
+
+  /// Reads GitHub's release list: the newest published release is the one
+  /// to install (never the next one after the user's version: each APK is
+  /// the whole app, so any old version updates straight to the newest), and
+  /// the notes of every release newer than [currentVersion] are collected.
+  static UpdateInfo? parseReleaseList(
+    List<dynamic> data,
+    String currentVersion,
+  ) {
+    final releases = data
+        .whereType<Map<String, dynamic>>()
+        .where((r) => r['draft'] != true && r['prerelease'] != true)
+        .where((r) => (r['tag_name']?.toString() ?? '').isNotEmpty)
+        .toList();
+
+    // Newest version first (by number, not by publish date).
+    releases.sort(
+      (a, b) => _compareVersions(
+        _cleanVersion(b['tag_name'].toString()),
+        _cleanVersion(a['tag_name'].toString()),
+      ),
+    );
+
+    for (final latest in releases) {
+      final info = parseLatestRelease(latest, currentVersion);
+      if (info == null) continue; // no APK attached: try the next one
+      if (!info.updateAvailable) return info;
+
+      final latestVersion = info.latestVersion;
+      return info.withSkipped([
+        for (final r in releases)
+          if (_compareVersions(
+                    _cleanVersion(r['tag_name'].toString()),
+                    currentVersion,
+                  ) >
+                  0 &&
+              _compareVersions(
+                    _cleanVersion(r['tag_name'].toString()),
+                    latestVersion,
+                  ) <=
+                  0)
+            VersionChanges(
+              _cleanVersion(r['tag_name'].toString()),
+              changeLines(r['body']?.toString() ?? ''),
+            ),
+      ]);
+    }
+    return null;
+  }
+
+  /// Release notes (Markdown) as plain change lines, without headings and
+  /// the "Release CivicBuddy vX" version-bump line.
+  static List<String> changeLines(String markdown) => markdown
+      .split('\n')
+      .map((line) => line.trim())
+      .where((line) => line.isNotEmpty && !line.startsWith('#'))
+      .map(
+        (line) => line
+            .replaceFirst(RegExp(r'^[-*]\s+'), '')
+            .replaceAll(RegExp(r'\*\*|__|`'), ''),
+      )
+      .where((line) => !RegExp(r'^Release CivicBuddy v\d').hasMatch(line))
+      .toList();
 
   /// Fallback when the API is rate-limited or unavailable.
   static Future<UpdateInfo?> _checkViaReleasePage(String currentVersion) async {
@@ -219,21 +307,22 @@ class UpdateService {
     return version.trim().replaceFirst(RegExp(r'^v', caseSensitive: false), '');
   }
 
-  static bool _isNewerVersion(String latest, String current) {
-    final latestParts = _versionParts(latest);
-    final currentParts = _versionParts(current);
+  static bool _isNewerVersion(String latest, String current) =>
+      _compareVersions(latest, current) > 0;
+
+  /// Negative, zero or positive as [a] is older than, equal to or newer
+  /// than [b].
+  static int _compareVersions(String a, String b) {
+    final aParts = _versionParts(a);
+    final bParts = _versionParts(b);
 
     for (int i = 0; i < 3; i++) {
-      if (latestParts[i] > currentParts[i]) {
-        return true;
-      }
-
-      if (latestParts[i] < currentParts[i]) {
-        return false;
+      if (aParts[i] != bParts[i]) {
+        return aParts[i].compareTo(bParts[i]);
       }
     }
 
-    return false;
+    return 0;
   }
 
   static List<int> _versionParts(String version) {

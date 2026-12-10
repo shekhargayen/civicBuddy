@@ -174,9 +174,13 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           previous=$(git describe --tags --abbrev=0 2>/dev/null || true)
+          # Only commits that changed the Android app: these notes appear in
+          # the app's update popup, where website, dashboard and backup
+          # changes would mean nothing to surveyors.
           {
             echo "## Changes"
-            git log --no-merges --pretty='- %s' ${previous:+$previous..}HEAD | head -n 30
+            git log --no-merges --pretty='- %s' ${previous:+$previous..}HEAD \
+              -- lib android assets pubspec.yaml pubspec.lock | head -n 30
           } > release_notes.md
           gh release create "v$VERSION" "garbage_detection_v$VERSION.apk" CivicBuddy.apk \
             --target "$GITHUB_SHA" \
@@ -221,6 +225,10 @@ jobs:
                       "priority": "high",
                       "notification": {
                           "channel_id": "app_updates",
+                          # Same tag every release: a new update notification
+                          # replaces the last one, so a phone that missed
+                          # several releases shows only the newest version.
+                          "tag": "civicbuddy_update",
                           "icon": "ic_notification",
                           "color": "#256D3F",
                       },

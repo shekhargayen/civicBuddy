@@ -78,4 +78,57 @@ void main() {
     expect(newer('1.6.2', '1.7.0'), isFalse);
     expect(newer('2.0.0', '1.7.0'), isTrue);
   });
+
+  group('release list', () {
+    Map<String, dynamic> rel(String tag, String body, {bool pre = false}) => {
+      ..._release(tag, ['garbage_detection_$tag.apk']),
+      'body': body,
+      'prerelease': pre,
+      'draft': false,
+    };
+
+    final list = [
+      rel('v1.8.28', '## Changes\n- Release CivicBuddy v1.8.28\n- Thumbnails'),
+      rel('v1.8.29', '## Changes\n- Beta only', pre: true),
+      rel('v1.8.26', '## Changes\n- Photo tags'),
+      rel('v1.8.27', '## Changes\n- Landmarks\n- `Code` **bold**'),
+      rel('v1.8.25', '## Changes\n- Already installed'),
+    ];
+
+    test('offers the newest version, not the next one', () {
+      final info = UpdateService.parseReleaseList(list, '1.8.25')!;
+
+      expect(info.updateAvailable, isTrue);
+      expect(info.latestVersion, '1.8.28');
+      expect(info.downloadUrl, endsWith('/garbage_detection_v1.8.28.apk'));
+    });
+
+    test('collects the changes of every skipped version, newest first', () {
+      final info = UpdateService.parseReleaseList(list, '1.8.25')!;
+
+      expect(info.skipped.map((v) => v.version), [
+        '1.8.28',
+        '1.8.27',
+        '1.8.26',
+      ]);
+      expect(info.skipped.first.changes, ['Thumbnails']);
+      expect(info.skipped[1].changes, ['Landmarks', 'Code bold']);
+    });
+
+    test('up to date: no update and nothing skipped', () {
+      final info = UpdateService.parseReleaseList(list, '1.8.28')!;
+
+      expect(info.updateAvailable, isFalse);
+      expect(info.skipped, isEmpty);
+    });
+
+    test('skips a newest release that has no APK', () {
+      final info = UpdateService.parseReleaseList([
+        {...rel('v1.9.0', 'x'), 'assets': <dynamic>[]},
+        ...list,
+      ], '1.8.25')!;
+
+      expect(info.latestVersion, '1.8.28');
+    });
+  });
 }

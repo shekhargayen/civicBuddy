@@ -79,32 +79,7 @@ Future<void> checkForAppUpdate(
                 labelColor: colorScheme.onSurfaceVariant,
                 versionColor: colorScheme.primary,
               ),
-              if (updateInfo.releaseNotes.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'What’s new',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: colorScheme.onSurface,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    _plainReleaseNotes(updateInfo.releaseNotes),
-                    maxLines: 5,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
+              ..._whatsNew(updateInfo, colorScheme),
             ],
           ),
         ),
@@ -126,6 +101,75 @@ Future<void> checkForAppUpdate(
   if (shouldUpdate == true && context.mounted) {
     await _downloadAndInstallUpdate(context, updateInfo);
   }
+}
+
+/// "What’s new": the changes of every version the user skipped, newest
+/// first, in a scrollable box. Updating once installs all of them. Falls
+/// back to the latest release's notes when the list could not be read.
+List<Widget> _whatsNew(UpdateInfo info, ColorScheme colors) {
+  final versions = info.skipped.where((v) => v.changes.isNotEmpty).toList();
+  if (versions.isEmpty && info.releaseNotes.isEmpty) return const [];
+
+  final behind = info.skipped.length;
+  final lineStyle = TextStyle(fontSize: 13, color: colors.onSurfaceVariant);
+
+  final Widget body = versions.isEmpty
+      ? Text(_plainReleaseNotes(info.releaseNotes), style: lineStyle)
+      : Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final v in versions) ...[
+              if (behind > 1)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 2),
+                  child: Text(
+                    'v${v.version}',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                      color: colors.primary,
+                    ),
+                  ),
+                ),
+              for (final change in v.changes)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: Text('• $change', style: lineStyle),
+                ),
+            ],
+          ],
+        );
+
+  return [
+    const SizedBox(height: 16),
+    Align(
+      alignment: Alignment.centerLeft,
+      child: Text(
+        behind > 1
+            ? 'What’s new since v${info.currentVersion} ($behind versions)'
+            : 'What’s new',
+        style: TextStyle(fontWeight: FontWeight.bold, color: colors.onSurface),
+      ),
+    ),
+    if (behind > 1)
+      Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Text(
+            'One update installs all of them.',
+            style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+          ),
+        ),
+      ),
+    const SizedBox(height: 6),
+    ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 220),
+      child: SingleChildScrollView(
+        child: Align(alignment: Alignment.centerLeft, child: body),
+      ),
+    ),
+  ];
 }
 
 /// GitHub release notes are Markdown; show them as plain text, skipping

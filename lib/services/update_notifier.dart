@@ -24,6 +24,10 @@ class UpdateNotifier {
     importance: Importance.high,
   );
 
+  // Every update notification uses this id (and the push's tag), so a new
+  // one replaces the last instead of stacking up one per release.
+  static const int _updateNotificationId = 1;
+
   static bool _started = false;
 
   /// Connects to Firebase and subscribes to update pushes. Does nothing if
@@ -50,7 +54,7 @@ class UpdateNotifier {
       final notification = message.notification;
       if (notification == null) return;
       _notifications.show(
-        id: notification.hashCode,
+        id: _updateNotificationId,
         title: notification.title,
         body: notification.body,
         notificationDetails: NotificationDetails(
