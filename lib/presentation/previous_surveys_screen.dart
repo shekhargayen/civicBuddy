@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 
-import 'package:supabase_flutter/supabase_flutter.dart';
-
 import '../services/landmark_tags.dart';
+import '../services/photo_cache.dart';
 import '../services/photo_tags.dart';
 import '../services/survey_service.dart';
 
@@ -761,26 +760,7 @@ class _PrivateSurveyPhoto extends StatefulWidget {
 }
 
 class _PrivateSurveyPhotoState extends State<_PrivateSurveyPhoto> {
-  late Future<String> _urlFuture;
-
-  @override
-  void initState() {
-    super.initState();
-
-    _urlFuture = _createUrl();
-  }
-
-  Future<String> _createUrl() async {
-    final path = widget.photo['storage_path']?.toString();
-
-    if (path == null || path.isEmpty) {
-      throw Exception('Photo path missing');
-    }
-
-    return Supabase.instance.client.storage
-        .from(SurveyService.photoBucket)
-        .createSignedUrl(path, 3600);
-  }
+  String get _path => widget.photo['storage_path']?.toString() ?? '';
 
   void _openPhoto() {
     Navigator.of(context).push(
@@ -794,74 +774,39 @@ class _PrivateSurveyPhotoState extends State<_PrivateSurveyPhoto> {
     );
   }
 
+  Widget _broken(BuildContext context) => Container(
+    width: 110,
+    height: 110,
+    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+    child: const Icon(Icons.broken_image_outlined),
+  );
+
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<String>(
-      future: _urlFuture,
+    if (_path.isEmpty) return _broken(context);
 
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const SizedBox(
+    // Small thumbnail, kept on the phone (see PhotoCache); the full photo is
+    // only downloaded when opened.
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: _openPhoto,
+        borderRadius: BorderRadius.circular(10),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: SurveyPhotoImage(
+            path: _path,
             width: 110,
-
             height: 110,
-
-            child: Center(child: CircularProgressIndicator()),
-          );
-        }
-
-        if (snapshot.hasError || !snapshot.hasData) {
-          return Container(
-            width: 110,
-
-            height: 110,
-
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-
-            child: const Icon(Icons.broken_image_outlined),
-          );
-        }
-
-        final url = snapshot.data!;
-
-        return Material(
-          color: Colors.transparent,
-
-          child: InkWell(
-            onTap: _openPhoto,
-
-            borderRadius: BorderRadius.circular(10),
-
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-
-              child: Image.network(
-                url,
-
-                width: 110,
-
-                height: 110,
-
-                fit: BoxFit.cover,
-
-                errorBuilder: (context, error, stackTrace) {
-                  return Container(
-                    width: 110,
-
-                    height: 110,
-
-                    color: Theme.of(context)
-                        .colorScheme
-                        .surfaceContainerHighest,
-
-                    child: const Icon(Icons.broken_image_outlined),
-                  );
-                },
-              ),
+            loading: (_) => const SizedBox(
+              width: 110,
+              height: 110,
+              child: Center(child: CircularProgressIndicator()),
             ),
+            error: _broken,
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
@@ -895,25 +840,6 @@ class _SurveyPhotoViewerState extends State<_SurveyPhotoViewer> {
   // While a photo is zoomed in, one-finger drags pan it instead of paging.
   bool _zoomed = false;
 
-  // One request signs every photo of the point.
-  late final Future<Map<String, String>> _urlsFuture = _loadUrls();
-
-  Future<Map<String, String>> _loadUrls() async {
-    final results = await Supabase.instance.client.storage
-        .from(SurveyService.photoBucket)
-        .createSignedUrlsResult(
-          widget.paths.where((p) => p.isNotEmpty).toSet().toList(),
-          3600,
-        );
-
-    // Missing files are left out and show "Could not load this photo".
-    return {
-      for (final result in results)
-        if (result case SignedUrlSuccess(:final path, :final signedUrl))
-          path: signedUrl,
-    };
-  }
-
   @override
   void dispose() {
     _pageController.dispose();
@@ -945,18 +871,8 @@ class _SurveyPhotoViewerState extends State<_SurveyPhotoViewer> {
         ),
       ),
 
-      body: FutureBuilder<Map<String, String>>(
-        future: _urlsFuture,
-
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(
-              child: CircularProgressIndicator(color: Colors.white),
-            );
-          }
-
-          final urls = snapshot.data ?? const <String, String>{};
-
+      body: Builder(
+        builder: (context) {
           return Stack(
             children: [
               PageView.builder(
@@ -974,7 +890,7 @@ class _SurveyPhotoViewerState extends State<_SurveyPhotoViewer> {
                 }),
 
                 itemBuilder: (context, index) => _ZoomablePhoto(
-                  url: urls[widget.paths[index]],
+                  path: widget.paths[index],
                   onZoomChanged: (zoomed) {
                     if (zoomed != _zoomed) setState(() => _zoomed = zoomed);
                   },
@@ -1024,9 +940,9 @@ class _SurveyPhotoViewerState extends State<_SurveyPhotoViewer> {
 }
 
 class _ZoomablePhoto extends StatefulWidget {
-  const _ZoomablePhoto({required this.url, required this.onZoomChanged});
+  const _ZoomablePhoto({required this.path, required this.onZoomChanged});
 
-  final String? url;
+  final String path;
 
   final ValueChanged<bool> onZoomChanged;
 
@@ -1047,23 +963,19 @@ class _ZoomablePhotoState extends State<_ZoomablePhoto> {
 
   @override
   Widget build(BuildContext context) {
-    final url = widget.url;
+    const couldNotLoad = Padding(
+      padding: EdgeInsets.all(24),
 
-    if (url == null) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
+      child: Text(
+        'Could not load this photo.',
 
-          child: Text(
-            'Could not load this photo.',
+        style: TextStyle(color: Colors.white),
 
-            style: TextStyle(color: Colors.white),
+        textAlign: TextAlign.center,
+      ),
+    );
 
-            textAlign: TextAlign.center,
-          ),
-        ),
-      );
-    }
+    if (widget.path.isEmpty) return const Center(child: couldNotLoad);
 
     return GestureDetector(
       // Double-tap resets the zoom.
@@ -1088,32 +1000,15 @@ class _ZoomablePhotoState extends State<_ZoomablePhoto> {
         },
 
         child: Center(
-          child: Image.network(
-            url,
-
+          // Full photo, kept on the phone after the first view.
+          child: SurveyPhotoImage(
+            path: widget.path,
+            full: true,
             fit: BoxFit.contain,
-
-            loadingBuilder: (context, child, progress) {
-              if (progress == null) return child;
-
-              return const Center(
-                child: CircularProgressIndicator(color: Colors.white),
-              );
-            },
-
-            errorBuilder: (context, error, stackTrace) {
-              return const Padding(
-                padding: EdgeInsets.all(24),
-
-                child: Text(
-                  'Could not load this photo.',
-
-                  style: TextStyle(color: Colors.white),
-
-                  textAlign: TextAlign.center,
-                ),
-              );
-            },
+            loading: (_) => const Center(
+              child: CircularProgressIndicator(color: Colors.white),
+            ),
+            error: (_) => couldNotLoad,
           ),
         ),
       ),

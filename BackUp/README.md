@@ -119,6 +119,15 @@ fails on purpose and GitHub emails you.
 | below 70% | ✅ Done. The freed amount is recorded in `backup_log.csv` (no email: GitHub only emails when a run fails or warns). |
 | **still above 90%** | 🚨 **Urgent email:** archive more surveys or upgrade Supabase |
 
+### Step 9: thumbnails
+
+The app and the dashboard show a **small thumbnail** of each photo in lists and maps (`photo_1.thumb.jpg`, about 10–30 KB, stored next to the photo). The full photo is only downloaded when someone opens it. Both also keep the photos they have downloaded, so a photo is fetched once instead of on every visit. This keeps Supabase's **egress** (5 GB of downloads a month on the free plan) low.
+
+- The app uploads a thumbnail with every new photo.
+- Every backup makes the **missing** thumbnails (older photos, or when the app's upload of one failed) from the **originals in Drive**, so this uses no Supabase egress. Up to 3,000 per run.
+- Thumbnails are not copied to Drive and are not checked by *verify*: they can always be made again.
+- A problem here never fails the backup; the missing ones are made next run.
+
 ---
 
 ## 3. Storage levels (summary)
@@ -227,10 +236,11 @@ cp .env.example .env      # then fill in .env (never commit it)
 DRY_RUN=1 ./run_local.sh weekly    # test: reads everything, changes nothing
 ./run_local.sh weekly              # real backup
 ./run_local.sh check               # storage check
+./run_local.sh thumbnails          # make missing photo thumbnails only
 ```
 
 **On GitHub:** Actions → *CivicBuddy backup* → *Run workflow* → choose
-`weekly` or `check`, tick *Dry run* to test.
+`weekly`, `check` or `thumbnails`, tick *Dry run* to test.
 
 **Turning on freeing space (phase 2):** Settings → Secrets and variables →
 Actions → *Variables* → new variable `FREE_SPACE` = `1`.

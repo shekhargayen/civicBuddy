@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "weekly = full backup, check = storage check, test-email = send a test alert email"
+        description: "weekly = full backup, check = storage check, thumbnails = make missing photo thumbnails, test-email = send a test alert email"
         type: choice
-        options: [weekly, check, test-email]
+        options: [weekly, check, thumbnails, test-email]
         default: weekly
       dry_run:
         description: "Dry run (change nothing)"

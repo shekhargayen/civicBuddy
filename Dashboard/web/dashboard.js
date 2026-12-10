@@ -1013,11 +1013,14 @@ $('sign-in').addEventListener('click', () => client.auth.signInWithOAuth({
   provider: 'google',
   options: { redirectTo: `${location.origin}${location.pathname}`, queryParams: { prompt: 'select_account' } },
 }));
-const signOut = async () => { await client.auth.signOut({ scope: 'local' }); location.hash = ''; location.reload(); };
+// Photos kept in this browser belong to the signed-in account.
+const forgetPhotos = () => ('caches' in window ? caches.delete(PHOTO_CACHE).catch(() => {}) : Promise.resolve());
+const signOut = async () => { await client.auth.signOut({ scope: 'local' }); await forgetPhotos(); location.hash = ''; location.reload(); };
 $('sign-out').addEventListener('click', signOut);
 // Sign out, then straight back to Google's account chooser.
 $('gate-sign-out').addEventListener('click', async () => {
   try { await client.auth.signOut({ scope: 'local' }); } catch { /* ignore */ }
+  await forgetPhotos();
   started = false;
   client.auth.signInWithOAuth({
     provider: 'google',
@@ -1086,15 +1089,76 @@ function cleanlinessOf(point) {
 }
 const cleanColor = (c) => ({ 'Very Clean': '#2e9e50', 'Mildly Dirty': '#d99a1b', 'Very Dirty': '#d1453b' }[c] || '#8a9a90');
 
-// Signed URLs for private photos (one request per batch), cached.
-const urlCache = new Map();
-async function signedUrls(paths) {
-  const todo = [...new Set(paths)].filter((p) => p && !urlCache.has(p));
-  for (let i = 0; i < todo.length; i += 100) {
-    const { data: res } = await client.storage.from('survey-photos').createSignedUrls(todo.slice(i, i + 100), 3600);
-    (res || []).forEach((r) => { if (r.signedUrl) urlCache.set(r.path, r.signedUrl); });
-  }
-  return paths.map((p) => urlCache.get(p));
+// Photos are kept in this browser (Cache Storage) by their storage path, so
+// each one is downloaded from Supabase once instead of on every visit (the
+// free plan allows 5 GB of downloads a month). Grids and map popups use the
+// small thumbnail stored next to each photo (photo_1.thumb.jpg, ~25 KB); the
+// full photo is only downloaded for the enlarged view. Photos from before
+// thumbnails existed show the full photo until the backup makes theirs.
+const PHOTO_CACHE = 'civicbuddy-photos-v1';
+const FULL_KEEP = 200;   // full photos kept in the browser; thumbnails all
+const thumbPathOf = (p) => (p.endsWith('.jpg') ? `${p.slice(0, -4)}.thumb.jpg` : `${p}.thumb.jpg`);
+const cacheReq = (kind, path) => new Request(`${location.origin}/photo-cache/${kind}/${encodeURIComponent(path)}`);
+const photoUrls = new Map();   // "t:path" / "f:path" -> Promise<object URL>
+const fullOrder = [];          // full photos in memory, oldest first
+const noThumb = new Set();
+let photoCacheP = null;
+const openPhotoCache = () => (photoCacheP ||= ('caches' in window ? caches.open(PHOTO_CACHE).catch(() => null) : Promise.resolve(null)));
+
+async function trimFullPhotos(cache) {
+  const full = (await cache.keys()).filter((r) => r.url.includes('/photo-cache/full/'));
+  for (const r of full.slice(0, Math.max(0, full.length - FULL_KEEP))) await cache.delete(r);
+}
+
+// Object URL of the thumbnail of `path` (or the full photo when full=true);
+// '' if it cannot be loaded.
+function photoSrc(path, full = false) {
+  if (!path) return Promise.resolve('');
+  const key = `${full ? 'f' : 't'}:${path}`;
+  if (photoUrls.has(key)) return photoUrls.get(key);
+  const loading = (async () => {
+    const cache = await openPhotoCache();
+    const tries = full ? [['full', path]] : [['thumb', thumbPathOf(path)], ['full', path]];
+    if (cache) {
+      for (const [kind, file] of tries) {
+        const hit = await cache.match(cacheReq(kind, file));
+        if (hit) return URL.createObjectURL(await hit.blob());
+      }
+    }
+    for (const [kind, file] of tries) {
+      if (kind === 'thumb' && noThumb.has(path)) continue;
+      const { data: blob } = await client.storage.from('survey-photos').download(file);
+      if (!blob) { if (kind === 'thumb') noThumb.add(path); continue; }
+      if (cache) {
+        try {
+          await cache.put(cacheReq(kind, file), new Response(blob, { headers: { 'Content-Type': blob.type || 'image/jpeg' } }));
+          if (kind === 'full') trimFullPhotos(cache);
+        } catch { /* browser storage full: still show it */ }
+      }
+      return URL.createObjectURL(blob);
+    }
+    return '';
+  })().catch(() => '');
+  photoUrls.set(key, loading);
+  loading.then((url) => {
+    if (!url) { photoUrls.delete(key); return; }
+    if (!full) return;
+    // Only the last few full photos stay in memory.
+    fullOrder.push(key);
+    while (fullOrder.length > 8) {
+      const old = fullOrder.shift();
+      photoUrls.get(old)?.then((u) => u && URL.revokeObjectURL(u));
+      photoUrls.delete(old);
+    }
+  });
+  return loading;
+}
+
+// Fills every <img data-path> inside `el` with its thumbnail.
+function fillPhotos(el) {
+  el.querySelectorAll('img[data-path]').forEach((img) => {
+    photoSrc(img.dataset.path).then((src) => { if (src) img.src = src; else img.classList.add('broken'); });
+  });
 }
 
 let map = null;
@@ -1163,7 +1227,9 @@ function popupGallery(el, items) {
     el.querySelector('.pop-count').textContent = `${i + 1} / ${items.length} · ${itemLabel(x)}`;
     el.querySelector('.pop-prev').disabled = i === 0;
     el.querySelector('.pop-next').disabled = i === items.length - 1;
-    const [url] = await signedUrls([x.path]);
+    const shown = i;
+    const url = await photoSrc(x.path);
+    if (shown !== i) return; // moved on while it loaded
     const slot = el.querySelector('.ph-slot, .pop-img');
     if (slot && url) slot.outerHTML = `<img class="pop-img" src="${url}" alt="" title="Tap to enlarge">`;
     el.querySelector('.pop-img')?.addEventListener('click', () => openLightbox(i, items));
@@ -1238,13 +1304,13 @@ async function renderDay(sec) {
   const from = Number(sec.dataset.from), to = Number(sec.dataset.to);
   const list = photoFiltered.slice(from, to + 1);
   const grid = sec.querySelector('.photo-grid-day');
-  const urls = await signedUrls(list.map((x) => x.path));
   grid.style.minHeight = '';
   grid.innerHTML = list.map((x, i) => `
-    <figure class="ph" data-i="${from + i}"><img loading="lazy" src="${urls[i] || ''}" alt="">
+    <figure class="ph" data-i="${from + i}"><img data-path="${esc(x.path)}" alt="">
       <figcaption><b>${esc(x.survey.slice(-6))} · P${esc(x.point)} · ${itemLabel(x)}</b>
       ${esc(x.area)}${x.caption ? `<br><span class="tag" style="background:${cleanColor(x.clean)}22;color:${cleanColor(x.clean)}">${esc(x.caption)}</span>` : ''}
       </figcaption></figure>`).join('');
+  fillPhotos(grid);
 }
 
 let lbIndex = 0;
@@ -1254,10 +1320,15 @@ async function openLightbox(i, list = lbList) {
   if (!lbList.length) return;
   lbIndex = Math.max(0, Math.min(i, lbList.length - 1));
   const x = lbList[lbIndex];
-  const [url] = await signedUrls([x.path]);
-  $('lb-img').src = url || '';
   $('lb-cap').textContent = `${lbIndex + 1} / ${lbList.length} · ${x.survey} · Point ${x.point} · ${itemLabel(x)} · ${x.area} · ${when(x.date)}${x.caption ? ` · ${x.caption}` : ''}`;
   $('lightbox').hidden = false;
+  // Thumbnail straight away, then the full photo.
+  const still = () => lbList[lbIndex] === x;
+  const thumb = await photoSrc(x.path);
+  if (!still()) return;
+  $('lb-img').src = thumb || '';
+  const full = await photoSrc(x.path, true);
+  if (still() && full) $('lb-img').src = full;
 }
 
 $('photo-grid').addEventListener('click', (e) => {

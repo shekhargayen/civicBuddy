@@ -5,11 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_map_marker_cluster/flutter_map_marker_cluster.dart';
 import 'package:latlong2/latlong.dart' hide Path;
-import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/auth_service.dart';
 import '../services/landmark_tags.dart';
+import '../services/photo_cache.dart';
 import '../services/photo_tags.dart';
 import '../services/survey_service.dart';
 import '../services/upload_queue.dart';
@@ -1245,20 +1245,6 @@ class _PhotoCarouselState extends State<_PhotoCarousel> {
 
   int _page = 0;
 
-  // One request signs every photo of the point.
-  late final Future<Map<String, String>> _urls = _loadUrls();
-
-  Future<Map<String, String>> _loadUrls() async {
-    final results = await Supabase.instance.client.storage
-        .from(SurveyService.photoBucket)
-        .createSignedUrlsResult(widget.paths.toSet().toList(), 3600);
-    return {
-      for (final result in results)
-        if (result case SignedUrlSuccess(:final path, :final signedUrl))
-          path: signedUrl,
-    };
-  }
-
   @override
   void dispose() {
     _pages.dispose();
@@ -1281,53 +1267,26 @@ class _PhotoCarouselState extends State<_PhotoCarousel> {
           child: SizedBox(
             width: _PhotoCarousel.size,
             height: _PhotoCarousel.size,
-            child: FutureBuilder<Map<String, String>>(
-              future: _urls,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return placeholder(const Icon(Icons.broken_image_outlined));
-                }
-                if (!snapshot.hasData) {
-                  return placeholder(
-                    const Center(
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  );
-                }
-                final urls = snapshot.data!;
-                return PageView.builder(
-                  controller: _pages,
-                  itemCount: count,
-                  onPageChanged: (page) {
-                    setState(() => _page = page);
-                    widget.page.value = page;
-                  },
-                  itemBuilder: (context, i) {
-                    final url = urls[widget.paths[i]];
-                    if (url == null) {
-                      return placeholder(
-                        const Icon(Icons.broken_image_outlined),
-                      );
-                    }
-                    return Image.network(
-                      url,
-                      fit: BoxFit.cover,
-                      loadingBuilder: (context, child, progress) =>
-                          progress == null
-                          ? child
-                          : placeholder(
-                              const Center(
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                            ),
-                      errorBuilder: (_, _, _) =>
-                          placeholder(const Icon(Icons.broken_image_outlined)),
-                    );
-                  },
-                );
+            // Small thumbnails, kept on the phone (see PhotoCache).
+            child: PageView.builder(
+              controller: _pages,
+              itemCount: count,
+              onPageChanged: (page) {
+                setState(() => _page = page);
+                widget.page.value = page;
               },
+              itemBuilder: (context, i) => SurveyPhotoImage(
+                path: widget.paths[i],
+                width: _PhotoCarousel.size,
+                height: _PhotoCarousel.size,
+                loading: (_) => placeholder(
+                  const Center(
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+                error: (_) =>
+                    placeholder(const Icon(Icons.broken_image_outlined)),
+              ),
             ),
           ),
         ),

@@ -105,6 +105,7 @@ button.btn-ghost { border: 1.5px solid var(--line); color: var(--ink); }
   vertical-align: middle;
 }
 
+.photo-note { margin: -0.4rem 0 0.8rem; color: var(--muted); font-size: 0.85rem; }
 .zip-size { margin: -0.4rem 0 1rem; color: var(--muted); font-weight: 600; min-height: 1.4em; }
 
 .progress-head {

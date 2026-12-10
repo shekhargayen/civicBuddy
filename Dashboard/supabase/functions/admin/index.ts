@@ -629,7 +629,9 @@ async function deleteSurvey(admin: any, id: number) {
   }
   const del = await admin.from("surveys").delete().eq("id", id);
   if (del.error) throw new Error(del.error.message);
-  if (paths.length) await admin.storage.from(PHOTO_BUCKET).remove(paths);
+  // Each photo has a small thumbnail next to it (photo_1.thumb.jpg).
+  const thumbs = paths.map((p) => p.endsWith(".jpg") ? `${p.slice(0, -4)}.thumb.jpg` : `${p}.thumb.jpg`);
+  if (paths.length) await admin.storage.from(PHOTO_BUCKET).remove([...paths, ...thumbs]);
   return { deleted: id, photosRemoved: paths.length };
 }
 

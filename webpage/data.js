@@ -280,8 +280,10 @@ function selectedSurveys() {
 }
 
 let sizeRequest = 0;
+let photoBytes = 0; // photos of the current selection
 
-/** Shows the estimated ZIP size for the current selection. */
+/** Shows the estimated ZIP size for the current selection, and how much
+ *  the photos add, so the size is known before photos are ticked. */
 async function updateSize() {
   const request = ++sizeRequest;
   const selected = selectedSurveys();
@@ -289,18 +291,25 @@ async function updateSize() {
 
   if (selected.length === 0) {
     sizeEl.textContent = '';
+    photoBytes = 0;
     return;
   }
 
-  let bytes = dataSize(selected);
-  if ($('include-photos').checked && selected.some((s) => photoCount(s) > 0)) {
+  const bytes = dataSize(selected);
+  photoBytes = 0;
+  if (selected.some((s) => photoCount(s) + landmarkCount(s) > 0)) {
     sizeEl.textContent = 'Calculating size…';
     const sizes = await photoSizes(selected);
     if (request !== sizeRequest) return; // Selection changed meanwhile.
-    for (const size of sizes.values()) bytes += size;
+    for (const size of sizes.values()) photoBytes += size;
   }
-  sizeEl.textContent = `Estimated ZIP size: ${mb(bytes)}`;
+  sizeEl.textContent = $('include-photos').checked
+    ? `Estimated ZIP size: ${mb(bytes + photoBytes)} (photos ${mb(photoBytes)})`
+    : `Estimated ZIP size: ${mb(bytes)}` + (photoBytes ? ` · photos would add ${mb(photoBytes)}` : '');
 }
+
+// Large photo downloads use up the shared monthly allowance: ask first.
+const PHOTO_CONFIRM_BYTES = 50 * 1024 * 1024;
 
 $('include-photos').addEventListener('change', updateSize);
 
@@ -584,6 +593,17 @@ function saveBlob(blob, name) {
 $('download').addEventListener('click', async () => {
   const selected = selectedSurveys();
   if (selected.length === 0) return;
+  if (
+    $('include-photos').checked &&
+    photoBytes > PHOTO_CONFIRM_BYTES &&
+    !confirm(
+      `The photos are ${mb(photoBytes)}. Every download counts toward ` +
+        "CivicBuddy's monthly download allowance (5 GB for everyone). " +
+        'Download them anyway?',
+    )
+  ) {
+    return;
+  }
 
   const button = $('download');
   button.disabled = true;

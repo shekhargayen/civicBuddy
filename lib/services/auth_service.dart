@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'photo_cache.dart';
+
 class AuthService {
   static final SupabaseClient _supabase = Supabase.instance.client;
 
@@ -124,6 +126,11 @@ class AuthService {
 
   static Future<void> signOut() async {
     await _supabase.auth.signOut();
+
+    // Survey photos on this phone belong to the signed-in account.
+    try {
+      await PhotoCache.clear();
+    } catch (_) {}
 
     // Forget the chosen Google account so the picker appears next time.
     if (_googleInit != null) {

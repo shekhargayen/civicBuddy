@@ -6,6 +6,8 @@ Modes
 -----
   weekly   Full backup (database + new photos) to Google Drive, verify,
            report, tidy old database exports, then handle the storage level.
+  thumbnails  Make the missing thumbnails only (also done by every full
+           backup; see "Thumbnails" below).
   check    Quick storage check (started by Supabase's 15-minute storage
            watch when storage is above 80%, and every 6 hours by GitHub
            as a fallback):
@@ -18,6 +20,13 @@ Freeing space (only above 90%, only after a verified backup in the same run):
   photo whose full-size original is confirmed in Drive (same size) is
   replaced in Supabase by a small preview with the same file name, until
   storage is below FREE_TO_PERCENT.
+
+Thumbnails: the app and dashboard show a small copy of each photo
+(photo_1.thumb.jpg, about 25 KB, next to the photo) in lists and maps, so
+viewing photos uses far less of Supabase's monthly download allowance (egress).
+The app uploads one with every new photo; the backup makes the missing ones
+from the originals in Google Drive (no Supabase egress). Thumbnails are not
+copied to Drive: they can always be made again.
 
 Alert emails (Resend, secrets RESEND_API_KEY and ALERT_EMAIL): storage above
 80% (once a day), space freed above 90%, and any failure. Mode "test-email"
@@ -90,6 +99,11 @@ PREVIEW_SIDE = 480        # px, longest side of a preview
 PREVIEW_QUALITY = 70
 PREVIEW_MAX_BYTES = 150_000   # a photo this small is already a preview
 KEEP_WEEKLY_EXPORTS = 12
+THUMB_SUFFIX = ".thumb.jpg"
+THUMB_MIN_SIDE = 360      # px, shorter side of a thumbnail (same as the app)
+THUMB_QUALITY = 70
+THUMBS_PER_RUN = 3000
+SUPABASE_THUMBS: set = set()  # thumbnail paths, filled by storage_usage()
 
 DRIVE = f"{REMOTE}:{ROOT}"
 NOW = datetime.now(timezone.utc)
@@ -259,15 +273,24 @@ def list_bucket(bucket: str, prefix: str = "") -> dict:
         offset += 1000
 
 
+def thumb_path(path: str) -> str:
+    """Where the thumbnail of a photo is stored (next to the photo)."""
+    return (path[:-4] if path.endswith(".jpg") else path) + THUMB_SUFFIX
+
+
 def storage_usage() -> tuple:
-    """(bytes used in all buckets, {path: size} of survey photos)."""
+    """(bytes used in all buckets, {path: size} of survey photos). Thumbnails
+    count toward the bytes used but are not survey photos: their paths go
+    to SUPABASE_THUMBS."""
     buckets = [b["name"] for b in sb("GET", "/storage/v1/bucket").json()]
     total, photos = 0, {}
     for bucket in buckets:
         files = list_bucket(bucket)
         total += sum(files.values())
         if bucket == PHOTO_BUCKET:
-            photos = files
+            SUPABASE_THUMBS.clear()
+            SUPABASE_THUMBS.update(p for p in files if p.endswith(THUMB_SUFFIX))
+            photos = {p: n for p, n in files.items() if not p.endswith(THUMB_SUFFIX)}
     return total, photos
 
 
@@ -551,6 +574,63 @@ def make_preview(original: bytes) -> bytes:
     return out.getvalue()
 
 
+def make_thumbnail(original: bytes) -> bytes:
+    image = ImageOps.exif_transpose(Image.open(io.BytesIO(original))).convert("RGB")
+    scale = THUMB_MIN_SIDE / min(image.size)
+    if scale < 1:
+        image = image.resize((max(1, round(image.width * scale)),
+                              max(1, round(image.height * scale))), Image.LANCZOS)
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=THUMB_QUALITY, optimize=True)
+    return out.getvalue()
+
+
+def make_thumbnails(photos: dict, work: str) -> int:
+    """Uploads a thumbnail for every photo that has none, made from its
+    original in Drive. Returns how many were made."""
+    missing = sorted(p for p in photos if thumb_path(p) not in SUPABASE_THUMBS)
+    if not missing:
+        log(f"Thumbnails: all {len(photos)} photos have one")
+        return 0
+    in_drive = drive_files("photos")
+    ready = [p for p in missing if p in in_drive]
+    todo = ready[:THUMBS_PER_RUN]
+    later = len(missing) - len(todo)
+    log(f"Thumbnails: {len(missing)} missing, making {len(todo)} now"
+        + (f" ({later} next run)" if later else ""))
+    if not todo:
+        return 0
+    if DRY_RUN:
+        log(f"(dry run) would make {len(todo)} thumbnails")
+        return 0
+
+    source = os.path.join(work, "thumb-source")
+    files_from = os.path.join(work, "thumb-list.txt")
+    with open(files_from, "w", encoding="utf-8") as f:
+        f.write("\n".join(todo) + "\n")
+    # Originals come from Drive, so this uses no Supabase egress.
+    rclone("copy", f"{DRIVE}/photos", source, "--files-from", files_from, "--transfers", "8")
+
+    def one(path: str) -> bool:
+        try:
+            with open(os.path.join(source, path), "rb") as f:
+                thumb = make_thumbnail(f.read())
+            sb("POST", object_url(thumb_path(path)), data=thumb, timeout=60,
+               headers={"x-upsert": "true", "Content-Type": "image/jpeg",
+                        "Cache-Control": "max-age=86400"})
+            return True
+        except Exception:      # noqa: BLE001 - one bad photo must not stop the rest
+            return False
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        made = sum(pool.map(one, todo))
+    shutil.rmtree(source, ignore_errors=True)
+    log(f"Thumbnails: made {made}"
+        + (f", {len(todo) - made} failed (tried again next run)" if made < len(todo) else ""))
+    REPORT["thumbnails"] = made
+    return made
+
+
 def free_space(surveys: list, supabase_photos: dict, used: int, state: dict, work: str) -> int:
     """Replace full photos of the oldest surveys with previews until below
     FREE_TO_PERCENT. Returns the new usage in bytes."""
@@ -667,6 +747,12 @@ def full_run(trigger: str) -> int:
             if not DRY_RUN:
                 freed_to, _ = storage_usage()   # real usage after freeing
 
+        # Thumbnails for photos without one; never fails the backup.
+        try:
+            make_thumbnails(photos, work)
+        except BackupError as e:
+            log(f"Thumbnails skipped this time: {e}")
+
         REPORT.update(
             surveys=len(surveys), photos=len(photos),
             photos_copied_mb=round(copied / 1e6, 1),
@@ -737,9 +823,26 @@ def check_run() -> int:
     return 0
 
 
+def thumbnails_run() -> int:
+    work = tempfile.mkdtemp(prefix="civicbuddy-thumbs-")
+    REPORT["trigger"] = "thumbnails"
+    try:
+        health_check()
+        used, photos = storage_usage()
+        REPORT.update(storage_used_mb=round(used / 1e6, 1),
+                      storage_percent=round(used / LIMIT_BYTES * 100))
+        make_thumbnails(photos, work)
+        return 0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+MODE_NAMES = {"weekly": "full backup", "check": "storage check", "thumbnails": "thumbnail run"}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("mode", choices=["weekly", "check", "test-email"])
+    parser.add_argument("mode", choices=["weekly", "check", "thumbnails", "test-email"])
     args = parser.parse_args()
     if args.mode == "test-email":
         ok = send_email("CivicBuddy: test email",
@@ -751,19 +854,21 @@ def main() -> int:
     if DRY_RUN:
         log("DRY RUN: nothing will be changed")
     try:
-        code = full_run("weekly") if args.mode == "weekly" else check_run()
+        code = {"weekly": lambda: full_run("weekly"),
+                "thumbnails": thumbnails_run}.get(args.mode, check_run)()
     except BackupError as e:
         print(f"::error::{e}")
         log(f"FAILED: {e}")
         report_run(args.mode, "failed", str(e))
         send_email(f"CivicBuddy backup FAILED{' (URGENT)' if str(e).startswith('URGENT') else ''}",
-                   [f"The {'full backup' if args.mode == 'weekly' else 'storage check'} failed:",
+                   [f"The {MODE_NAMES[args.mode]} failed:",
                     str(e)])
         return 1
     status = {0: "success", 2: "warning"}.get(code, "failed")
     percent = REPORT.get("storage_percent")
     message = (f"Storage {percent}% full" if status == "warning" else
                "Backup finished" if "photos" in REPORT else
+               f"Thumbnails: {REPORT.get('thumbnails', 0)} made" if args.mode == "thumbnails" else
                f"Storage check: {percent}%")
     report_run(args.mode, status, message)
     # The warning was emailed: no need to fail the run as well.

@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'photo_cache.dart';
+
 class SurveyService {
   static final SupabaseClient _client = Supabase.instance.client;
   static const String photoBucket = 'survey-photos';
@@ -12,6 +14,10 @@ class SurveyService {
   // about 0.5-1 MB and still sharp. Saves mobile data on submit.
   static const int _uploadMinSide = 2048;
   static const int _uploadQuality = 85;
+
+  // Thumbnail for lists and the map: about 480 x 360 px, ~25 KB.
+  static const int _thumbMinSide = 360;
+  static const int _thumbQuality = 70;
 
   /// JPEG bytes to upload: a resized copy (orientation fixed, metadata such
   /// as embedded GPS stripped), or the original file if resizing fails.
@@ -67,7 +73,37 @@ class SurveyService {
             contentType: 'image/jpeg',
           ),
         );
+    await _uploadThumbnail(path, preparedFile);
     return path;
+  }
+
+  /// Uploads the small copy shown in lists and on the map (see [PhotoCache]).
+  /// If this fails the survey still goes through: the full photo is shown
+  /// until the weekly backup makes the thumbnail.
+  static Future<void> _uploadThumbnail(String path, File preparedFile) async {
+    try {
+      final thumb = await FlutterImageCompress.compressWithFile(
+        preparedFile.path,
+        minWidth: _thumbMinSide,
+        minHeight: _thumbMinSide,
+        quality: _thumbQuality,
+      );
+      if (thumb == null || thumb.isEmpty) return;
+      final thumbPath = PhotoCache.thumbPathOf(path);
+      await _client.storage
+          .from(photoBucket)
+          .uploadBinary(
+            thumbPath,
+            thumb,
+            fileOptions: const FileOptions(
+              upsert: true,
+              contentType: 'image/jpeg',
+            ),
+          );
+      await PhotoCache.rememberThumbnail(thumbPath, thumb);
+    } catch (_) {
+      // Only the thumbnail is missing; see above.
+    }
   }
 
   static Future<void> saveSurvey({
@@ -178,7 +214,10 @@ class SurveyService {
     if (paths.isEmpty) return;
 
     try {
-      await _client.storage.from(photoBucket).remove(paths);
+      await _client.storage.from(photoBucket).remove([
+        ...paths,
+        ...paths.map(PhotoCache.thumbPathOf),
+      ]);
     } catch (_) {
       // The survey is already gone; leftover files are only wasted storage.
     }
