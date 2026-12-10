@@ -449,6 +449,125 @@ const b64encode = (s: string) => {
   return btoa(bin);
 };
 
+// ---------------------------------------------------------------- release history
+
+// Parts of CivicBuddy shown in the Releases tab. A commit belongs to every
+// part whose paths it changed (GitHub's commit path filter). The home page
+// gets every file in webpage/ that no other website part claims.
+const PARTS = [
+  { id: "app", label: "Android app", icon: "📱",
+    about: "Each version is built by GitHub Actions and offered to users through the in-app update.",
+    paths: ["lib", "android", "assets", "pubspec.yaml", "pubspec.lock", "models", "test",
+      "analysis_options.yaml", "ios", "web", "macos", "windows", "linux"] },
+  { id: "home", label: "Home page", icon: "🏠",
+    about: "civicbuddy.onrender.com; goes live about a minute after the change is pushed.", paths: [] as string[] },
+  { id: "data", label: "Data download page", icon: "⬇",
+    about: "civicbuddy.onrender.com/data.html; goes live with the push.",
+    paths: ["webpage/data.html", "webpage/data.js", "webpage/data.css"] },
+  { id: "privacy", label: "Privacy page", icon: "🔒",
+    about: "civicbuddy.onrender.com/privacy.html; goes live with the push.", paths: ["webpage/privacy.html"] },
+  { id: "dashboard", label: "Dashboard", icon: "▦",
+    about: "This dashboard. The page goes live with the push; the admin Edge Function is deployed in Supabase.",
+    paths: ["Dashboard/web", "Dashboard/supabase/functions"] },
+  { id: "database", label: "Database", icon: "🗄",
+    about: "Supabase tables, rules and the storage watch; applied by running setup.sql in Supabase.",
+    paths: ["Dashboard/supabase/setup.sql"] },
+  { id: "backup", label: "Backup & storage", icon: "☁",
+    about: "The Google Drive backup, storage limits, alert emails and the full export; used from the next run.",
+    paths: ["BackUp", ".github/workflows/backup.yml", ".github/workflows/export.yml"] },
+  { id: "build", label: "Build & deploy", icon: "⚙",
+    about: "GitHub Actions app build and the Render website setup.",
+    paths: [".github/workflows/dart.yml", ".github/workflows/render-deploy.yml", "render.yaml"] },
+  { id: "docs", label: "Docs", icon: "📄", about: "README and security notes.", paths: ["README.md", "SECURITY.md"] },
+];
+const OTHER_WEB = new Set(PARTS.filter((p) => p.id !== "app").flatMap((p) => p.paths));
+
+// Every page of a GitHub list (at most `max` pages of 100).
+async function ghAll(path: string, max = 5) {
+  const out: any[] = [];
+  for (let page = 1; page <= max; page++) {
+    const sep = path.includes("?") ? "&" : "?";
+    const items = await gh(`${path}${sep}per_page=100&page=${page}`);
+    out.push(...(items ?? []));
+    if (!items || items.length < 100) break;
+  }
+  return out;
+}
+
+// Run async jobs a few at a time (GitHub dislikes many parallel requests).
+async function pool<T, R>(items: T[], size: number, fn: (x: T) => Promise<R>) {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i]); }
+  }));
+  return out;
+}
+
+// Commit message body without sign-off lines; email addresses are hidden.
+const cleanBody = (msg: string) => msg.split("\n").slice(1)
+  .filter((l) => !/^(co-authored-by|signed-off-by):/i.test(l.trim()))
+  .join("\n").replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+/g, "…")
+  .trim().slice(0, 1200);
+
+let changelogCache: { at: number; value: any } | null = null;
+
+async function changelog(fresh = false) {
+  // Cached for 5 minutes; Refresh may rebuild it at most every 30 seconds.
+  const age = changelogCache ? Date.now() - changelogCache.at : Infinity;
+  if (age < (fresh ? 30_000 : 5 * 60_000)) return changelogCache!.value;
+
+  const [commits, tags, releases, webFiles] = await Promise.all([
+    ghAll("/commits?sha=main"),
+    ghAll("/tags", 3),
+    ghAll("/releases", 3),
+    gh("/contents/webpage?ref=main").catch(() => []),
+  ]);
+  const parts = PARTS.map((p) => p.id === "home"
+    ? { ...p, paths: (webFiles ?? []).map((f: any) => f.path).filter((f: string) => !OTHER_WEB.has(f)) }
+    : p);
+
+  // Which commits touched each path.
+  const jobs = parts.flatMap((p) => p.paths.map((path) => ({ part: p.id, path })));
+  const hits = await pool(jobs, 8, (j) =>
+    ghAll(`/commits?sha=main&path=${encodeURIComponent(j.path).replace(/%2F/g, "/")}`).catch(() => [] as any[]));
+  const partsOf: Record<string, Set<string>> = {};
+  jobs.forEach((j, i) => {
+    for (const c of hits[i]) (partsOf[c.sha] ??= new Set()).add(j.part);
+  });
+
+  // History is linear and each tag sits on its release commit, so walking from
+  // newest to oldest, every commit belongs to the next tag at or below it.
+  const tagOf: Record<string, string> = {};
+  for (const t of tags) tagOf[t.commit?.sha] = t.name;
+  let version: string | null = null;
+  const list = commits.map((c: any) => {
+    if (tagOf[c.sha]) version = tagOf[c.sha];
+    const msg: string = c.commit?.message ?? "";
+    const title = msg.split("\n")[0];
+    return {
+      sha: c.sha, title, body: cleanBody(msg),
+      date: c.commit?.committer?.date ?? c.commit?.author?.date,
+      url: c.html_url,
+      version,
+      bump: /^Release CivicBuddy v\d/.test(title),
+      parts: [...(partsOf[c.sha] ?? [])],
+    };
+  });
+
+  const value = {
+    builtAt: new Date().toISOString(),
+    parts: parts.map(({ id, label, icon, about }) => ({ id, label, icon, about })),
+    releases: releases.filter((r: any) => !r.draft).map((r: any) => ({
+      tag: r.tag_name, published_at: r.published_at, url: r.html_url, prerelease: r.prerelease,
+      downloads: (r.assets ?? []).reduce((s: number, a: any) => s + a.download_count, 0),
+    })),
+    commits: list,
+  };
+  changelogCache = { at: Date.now(), value };
+  return value;
+}
+
 // Version bump in pubspec.yaml on main = a new release (GitHub Actions builds
 // and publishes it).
 async function release(version: string, adminEmail: string) {
@@ -620,6 +739,7 @@ Deno.serve(async (req) => {
       }
       if (action === "live") return json(await liveRuns());
       if (action === "watch") return json(await watchStatus(admin));
+      if (action === "changelog") return json(await changelog(!!p.fresh));
       if (action !== "runJobs" && action !== "runEstimate") return json({ error: "Viewers can only see Map, Photos and Releases" }, 403);
     }
 
@@ -630,6 +750,7 @@ Deno.serve(async (req) => {
       case "workflows": return json(await workflows());
       case "live": return json(await liveRuns());
       case "watch": return json(await watchStatus(admin));
+      case "changelog": return json(await changelog(!!p.fresh));
       case "requestExport": return json(await requestExport(admin, email, !!p.fresh));
       case "exportStatus": return json(await exportStatus(admin, p.id));
       case "healthReport": return json(await healthReport(admin));

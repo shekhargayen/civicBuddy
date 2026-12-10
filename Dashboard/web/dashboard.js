@@ -118,6 +118,7 @@ function showTab(name) {
   if (name === 'photos') loadPhotos();
   if (name === 'workflows') loadWorkflows();
   if (name === 'backups') initFullExport();
+  if (name === 'releases' && !changelog) loadChangelog();
 }
 
 // Each section has its own address (#map, #photos, …); the browser's Back
@@ -423,19 +424,141 @@ async function toggleSteps(run, force = false) {
   }
 }
 
-function renderReleases() {
-  runList($('release-runs'), data.releaseWorkflow);
-  $('release-list').innerHTML = data.releases.map((r) => `<div class="rel"><div class="rail"></div><div class="body">
+// ---------------------------------------------------------------- release history
+// Every commit on main, sorted by the part of CivicBuddy it changed (admin
+// Edge Function "changelog"). App changes are grouped by the version that
+// shipped them; the website and the rest by the day they went live.
+let changelog = null, changelogError = '', changelogLoading = false;
+let clPart = 'app', clShown = 10;
+const CL_FIRST = 8; // changes shown before "Show n more"
+
+async function loadChangelog(fresh = false) {
+  if (changelogLoading) return;
+  changelogLoading = true;
+  $('cl-note').textContent = 'Loading…';
+  try {
+    changelog = await api('changelog', fresh ? { fresh: true } : {});
+    changelogError = '';
+  } catch (e) {
+    changelogError = /Unknown action|Viewers can only/.test(e.message)
+      ? 'Showing app versions only. Deploy the admin Edge Function again to see every update by part.'
+      : `Could not load the full history: ${e.message}`;
+  } finally {
+    changelogLoading = false;
+    renderReleases();
+  }
+}
+
+const dayTitle = (iso) => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const fullWhen = (iso) => new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// Updates of one part, newest first.
+function clUpdates(part) {
+  const mine = changelog.commits.filter((c) => c.parts.includes(part) && !c.bump);
+  if (part === 'app') {
+    const byTag = {};
+    for (const c of mine) (byTag[c.version || ''] ||= []).push(c);
+    const out = [];
+    if (byTag['']) out.push({ kind: 'next', commits: byTag[''] });
+    for (const r of changelog.releases) out.push({ kind: 'release', rel: r, date: r.published_at, commits: byTag[r.tag] || [] });
+    return out;
+  }
+  const days = new Map();
+  for (const c of mine) {
+    const k = new Date(c.date).toDateString();
+    if (!days.has(k)) days.set(k, []);
+    days.get(k).push(c);
+  }
+  return [...days.values()].map((commits) => ({ kind: 'day', date: commits[0].date, commits }));
+}
+
+function clCommit(c, withDay) {
+  const t = withDay ? fullWhen(c.date) : new Date(c.date).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  return `<li><div class="cl-line"><span>${esc(c.title)}</span>
+    <span class="muted small cl-meta">${esc(t)} · <a class="link cl-sha" href="${esc(c.url)}" target="_blank" rel="noopener" title="Open this change on GitHub">${esc(c.sha.slice(0, 7))}</a></span></div>
+    ${c.body ? `<details class="cl-body"><summary>Details</summary><pre>${esc(c.body)}</pre></details>` : ''}</li>`;
+}
+
+function clCommits(commits, withDay) {
+  if (!commits.length) return '<p class="muted small cl-empty">No app changes in this version; only the version number went up.</p>';
+  const first = commits.slice(0, CL_FIRST).map((c) => clCommit(c, withDay)).join('');
+  const rest = commits.slice(CL_FIRST);
+  return `<ul class="cl-commits">${first}</ul>` + (rest.length
+    ? `<details class="cl-rest"><summary>Show ${plural(rest.length, 'more change')}</summary><ul class="cl-commits">${rest.map((c) => clCommit(c, withDay)).join('')}</ul></details>`
+    : '');
+}
+
+function clUpdate(u, latestTag) {
+  let head;
+  if (u.kind === 'next') {
+    head = `<b>Next app version</b> <span class="pill warn">Not released yet</span>
+      <div class="muted small">${plural(u.commits.length, 'change')} waiting; users get them with the next release.</div>`;
+  } else if (u.kind === 'release') {
+    const r = u.rel;
+    head = `<b>${esc(r.tag)}</b> ${r.tag === latestTag ? '<span class="pill ok">Latest</span>' : ''}${r.prerelease ? ' <span class="pill">Pre-release</span>' : ''}
+      <div class="muted small">Released ${esc(fullWhen(r.published_at))} · ${plural(u.commits.length, 'change')} · ${plural(r.downloads, 'download')} ·
+      <a class="link" href="${esc(r.url)}" target="_blank" rel="noopener">GitHub</a></div>`;
+  } else {
+    head = `<b>${esc(dayTitle(u.date))}</b>
+      <div class="muted small">${plural(u.commits.length, 'change')}</div>`;
+  }
+  return `<div class="rel${u.kind === 'next' ? ' next' : ''}"><div class="rail"></div><div class="body">${head}
+    ${clCommits(u.commits, u.kind !== 'day')}</div></div>`;
+}
+
+// Without the changelog (still loading or old Edge Function): app versions
+// with their release notes, as before.
+function releaseNotesList() {
+  return data.releases.map((r) => `<div class="rel"><div class="rail"></div><div class="body">
       <b>${esc(r.tag)}</b> <span class="muted small">· ${when(r.published_at)} · ${r.downloads} downloads ·
       <a class="link" href="${esc(r.url)}" target="_blank" rel="noopener">GitHub</a></span>
       <pre>${esc((r.body || '').replace(/^## Changes\s*/, '').slice(0, 600))}</pre></div></div>`).join('')
     || '<p class="empty">No releases yet.</p>';
+}
+
+function renderReleases() {
+  runList($('release-runs'), data.releaseWorkflow);
   const latest = data.releases[0]?.tag?.replace(/^v/, '');
   if (latest) {
     const p = latest.split('.').map(Number);
     $('release-version').placeholder = `${p[0]}.${p[1]}.${p[2] + 1}`;
   }
+
+  if (!changelog) {
+    $('cl-parts').innerHTML = '';
+    $('cl-about').textContent = '';
+    $('cl-more-wrap').hidden = true;
+    $('cl-note').textContent = changelogLoading ? 'Loading…' : changelogError;
+    $('release-list').innerHTML = releaseNotesList();
+    return;
+  }
+
+  const parts = changelog.parts;
+  if (!parts.some((p) => p.id === clPart)) clPart = parts[0]?.id;
+  const counts = Object.fromEntries(parts.map((p) => [p.id, changelog.commits.filter((c) => c.parts.includes(p.id) && !c.bump).length]));
+  $('cl-parts').innerHTML = parts.map((p) => `<button type="button" role="tab" class="cl-part${p.id === clPart ? ' active' : ''}"
+      aria-selected="${p.id === clPart}" data-part="${esc(p.id)}"><span>${esc(p.icon)}</span>${esc(p.label)}<em>${counts[p.id]}</em></button>`).join('');
+  const part = parts.find((p) => p.id === clPart);
+  $('cl-about').textContent = part?.about || '';
+
+  const updates = clUpdates(clPart);
+  const latestTag = changelog.releases.find((r) => !r.prerelease)?.tag;
+  $('release-list').innerHTML = updates.slice(0, clShown).map((u) => clUpdate(u, latestTag)).join('')
+    || '<p class="empty">No updates yet.</p>';
+  $('cl-more-wrap').hidden = updates.length <= clShown;
+  $('cl-note').textContent = changelogLoading ? 'Refreshing…'
+    : `${plural(updates.length, clPart === 'app' ? 'version' : 'update')} · checked ${ago(changelog.builtAt)}`;
 }
+
+$('cl-parts').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-part]');
+  if (!b || b.dataset.part === clPart) return;
+  clPart = b.dataset.part;
+  clShown = 10;
+  renderReleases();
+});
+$('cl-more').addEventListener('click', () => { clShown += 10; renderReleases(); });
 
 function renderBackups() {
   runList($('backup-runs'), data.backupWorkflow);
@@ -833,7 +956,10 @@ async function load() {
 
 // ------------------------------------------------------------ controls
 
-$('refresh').addEventListener('click', load);
+$('refresh').addEventListener('click', () => {
+  load();
+  if (!$('tab-releases').hidden) loadChangelog(true);
+});
 $('survey-search').addEventListener('input', renderSurveys);
 
 $('backup-start').addEventListener('click', async () => {

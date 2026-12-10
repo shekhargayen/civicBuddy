@@ -128,8 +128,12 @@
           <div id="release-runs" class="runs"></div>
         </div>
         <div class="card">
-          <div class="card-head"><h2>Releases</h2></div>
+          <div class="card-head"><h2>Release history</h2><span class="muted small" id="cl-note"></span></div>
+          <p class="muted small cl-intro">Every update to CivicBuddy, sorted by the part it changed. Pick a part to see its updates and the changes (commits) in each.</p>
+          <div class="cl-parts" id="cl-parts" role="tablist" aria-label="Part of CivicBuddy"></div>
+          <p class="muted small" id="cl-about"></p>
           <div id="release-list" class="timeline"></div>
+          <div class="more" id="cl-more-wrap" hidden><button class="btn" id="cl-more" type="button">Show older updates</button></div>
         </div>
       </section>
 
