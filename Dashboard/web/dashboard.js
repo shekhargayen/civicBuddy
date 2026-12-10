@@ -138,6 +138,70 @@ window.addEventListener('popstate', () => {
   if (!$('shell').hidden) showTab(location.hash.slice(1));
 });
 
+// ------------------------------------------------------------ egress
+
+// Estimate of this billing cycle's downloads (Supabase egress; free plan
+// 5 GB), counted by CivicBuddy itself (setup.sql section 7). At 95%
+// low-data mode is on: only thumbnails and photos already downloaded.
+let lowData = false;
+let lowDataUntil = '';
+const cycleEnd = (start) => {
+  if (!start) return '';
+  const d = new Date(`${start}T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + 1);
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
+};
+
+function egressInfo(e, err) {
+  if (err || !e) return ['warn', 'Not set up: run section 7 of setup.sql'];
+  if (!e.checked_at) return ['warn', 'Waiting for the first check'];
+  const pct = Number(e.egress_percent ?? 0);
+  const corrected = e.calibrated_at && e.cycle_start && e.calibrated_at.slice(0, 10) >= e.cycle_start;
+  return [e.low_data ? 'bad' : pct >= 80 ? 'warn' : 'ok',
+    `${e.low_data ? 'Low-data mode · ' : ''}about ${(Number(e.used_bytes || 0) / 1e9).toFixed(2)} of ${(Number(e.limit_bytes) / 1e9).toFixed(0)} GB (${pct}%) · ${corrected ? 'corrected' : 'estimate'} · resets ${cycleEnd(e.cycle_start)}`];
+}
+
+async function refreshEgressStatus() {
+  try {
+    const { data: st, error } = await client.rpc('egress_status');
+    if (error || !st) return;
+    lowData = !!st.low_data;
+    lowDataUntil = st.resets_on ? new Date(`${st.resets_on}T00:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '';
+  } catch { /* not set up yet */ }
+}
+
+// Photo bytes this page downloaded from Supabase, sent every 15 seconds.
+let egressPending = 0;
+let egressTimer = null;
+function countEgress(bytes) {
+  egressPending += bytes;
+  if (!egressTimer) egressTimer = setTimeout(flushEgress, 15000);
+}
+async function flushEgress() {
+  clearTimeout(egressTimer);
+  egressTimer = null;
+  const bytes = egressPending;
+  egressPending = 0;
+  if (bytes > 0) {
+    try { await client.rpc('egress_add', { p_source: 'dashboard', p_bytes: bytes }); } catch { /* best effort */ }
+  }
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushEgress(); });
+
+$('health').addEventListener('click', async (e) => {
+  if (!e.target.closest('#egress-fix')) return;
+  const answer = prompt("Egress shown on Supabase's usage page, in GB (for example 2.35).\nIt replaces CivicBuddy's estimate for the rest of this billing cycle.");
+  if (answer == null || answer.trim() === '') return;
+  const gb = Number(answer.replace(',', '.'));
+  if (!Number.isFinite(gb) || gb < 0) { toast('Enter a number of GB, for example 2.35.'); return; }
+  try {
+    data.egress = await api('setEgressUsage', { gb });
+    renderOverview();
+    await refreshEgressStatus();
+    toast(`Downloads this month set to ${gb} GB.`);
+  } catch (err) { toast(err.message); }
+});
+
 // ------------------------------------------------------------ render
 
 function renderOverview() {
@@ -177,15 +241,19 @@ function renderOverview() {
   const lastJob = backupWorkflow[0];
   const [watchCls, watchText] = watchInfo(data.watch, data.watchError);
   const lastBuild = releaseWorkflow[0];
+  const [egressCls, egressText] = egressInfo(data.egress, data.egressError);
   const health = [
     lastBuild && ['Last app build', state(lastBuild.status, lastBuild.conclusion)[0], `${lastBuild.conclusion ?? lastBuild.status} · ${ago(lastBuild.created_at)}`],
     ['Storage watch', watchCls, watchText],
     ['Next storage check', 'info', nextCheckText(), 'next-check'],
     lastJob && ['Last backup job', state(lastJob.status, lastJob.conclusion)[0], `${lastJob.conclusion ?? lastJob.status} · ${ago(lastJob.created_at)}`],
     ['Next weekly backup', 'info', when(nextSunday().toISOString())],
+    ['Downloads this month', egressCls, egressText],
   ].filter(Boolean);
   $('health').innerHTML = health.map(([name, cls, text, id]) =>
-    `<li><i class="dot ${cls}"></i><b>${esc(name)}</b><small${id ? ` id="${id}"` : ''}>${esc(text)}</small></li>`).join('');
+    `<li><i class="dot ${cls}"></i><b>${esc(name)}</b><small${id ? ` id="${id}"` : ''}>${esc(text)}</small></li>`).join('')
+    + (data.egress ? `<li class="egress-fix"><button class="link" id="egress-fix" type="button"
+        title="Enter the egress figure from Supabase's usage page">Correct with Supabase's figure</button></li>` : '');
 
   $('latest-release').innerHTML = latest
     ? `<div class="rel-mini"><b style="font-size:20px">${esc(latest.tag)}</b>
@@ -1058,6 +1126,8 @@ async function start(session) {
   if (role !== 'viewer') { renderOverview(); renderBackups(); }
   pollLive();
   scheduleWatchLive();
+  refreshEgressStatus();
+  setInterval(refreshEgressStatus, 10 * 60 * 1000);
   renderReleases();
   $('updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
   if ([...(data.backupWorkflow || []), ...(data.releaseWorkflow || [])].some((r) => r.status !== 'completed')) pollTimer = setTimeout(load, 10000);
@@ -1127,8 +1197,10 @@ function photoSrc(path, full = false) {
     }
     for (const [kind, file] of tries) {
       if (kind === 'thumb' && noThumb.has(path)) continue;
+      if (kind === 'full' && lowData) continue;   // low-data mode: no full photos
       const { data: blob } = await client.storage.from('survey-photos').download(file);
       if (!blob) { if (kind === 'thumb') noThumb.add(path); continue; }
+      countEgress(blob.size);
       if (cache) {
         try {
           await cache.put(cacheReq(kind, file), new Response(blob, { headers: { 'Content-Type': blob.type || 'image/jpeg' } }));
@@ -1329,6 +1401,7 @@ async function openLightbox(i, list = lbList) {
   $('lb-img').src = thumb || '';
   const full = await photoSrc(x.path, true);
   if (still() && full) $('lb-img').src = full;
+  else if (still() && lowData) $('lb-cap').textContent += ` · Low-data mode: full photos are paused until ${lowDataUntil || 'the monthly reset'}`;
 }
 
 $('photo-grid').addEventListener('click', (e) => {

@@ -1008,10 +1008,69 @@ class _ZoomablePhotoState extends State<_ZoomablePhoto> {
             loading: (_) => const Center(
               child: CircularProgressIndicator(color: Colors.white),
             ),
-            error: (_) => couldNotLoad,
+            // Low-data mode: the small copy, and why.
+            error: (_) => PhotoCache.isLowData
+                ? _LowDataPhoto(path: widget.path)
+                : couldNotLoad,
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Shown instead of a full photo while low-data mode is on: the thumbnail
+/// and a short explanation.
+class _LowDataPhoto extends StatelessWidget {
+  const _LowDataPhoto({required this.path});
+
+  final String path;
+
+  @override
+  Widget build(BuildContext context) {
+    final until = PhotoCache.lowDataUntil;
+    final months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final when = until == null
+        ? 'the monthly reset'
+        : '${until.day} ${months[until.month - 1]}';
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: SurveyPhotoImage(
+            path: path,
+            fit: BoxFit.contain,
+            loading: (_) => const Center(
+              child: CircularProgressIndicator(color: Colors.white),
+            ),
+            error: (_) => const SizedBox.shrink(),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(
+            'Low-data mode: CivicBuddy has nearly used its monthly download '
+            'allowance, so only a small copy is shown. Full photos come back '
+            'on $when.',
+            style: const TextStyle(color: Colors.white70),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ],
     );
   }
 }

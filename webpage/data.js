@@ -402,6 +402,7 @@ async function buildZip(selected, includePhotos, userEmail) {
 
   // 1. Photos, with progress in MB and percent of the total size.
   const missing = [];
+  let downloadedBytes = 0;
   if (includePhotos && photoJobs.length > 0) {
     setProgress('Calculating download size…', 0);
     const sizes = await photoSizes(selected);
@@ -427,10 +428,19 @@ async function buildZip(selected, includePhotos, userEmail) {
       } else {
         top.file(job.name, data, { binary: true, compression: 'STORE' });
         doneBytes += data.size;
+        downloadedBytes += data.size;
       }
       done++;
       report();
     });
+    // Count toward the monthly download estimate (egress watch).
+    if (downloadedBytes > 0) {
+      for (let left = downloadedBytes; left > 0; left -= 400_000_000) {
+        try {
+          await client.rpc('egress_add', { p_source: 'data-page', p_bytes: Math.min(left, 400_000_000) });
+        } catch { /* best effort */ }
+      }
+    }
   }
 
   setProgress('Writing data files…', 0.92);
@@ -652,8 +662,31 @@ $('sign-out').addEventListener('click', async () => {
   showState('signed-out');
 });
 
+/**
+ * Low-data mode (CivicBuddy's monthly download estimate passed 95% of
+ * Supabase's free 5 GB): photos cannot be included until the cycle resets.
+ */
+async function checkLowData() {
+  try {
+    const { data: st, error } = await client.rpc('egress_status');
+    if (error || !st?.low_data) return;
+    const until = st.resets_on
+      ? new Date(`${st.resets_on}T00:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'long', timeZone: 'UTC' })
+      : 'the monthly reset';
+    $('include-photos').checked = false;
+    $('include-photos').disabled = true;
+    document.querySelector('.photo-note').textContent =
+      `Photos are paused until ${until}: CivicBuddy has nearly used its monthly download allowance. ` +
+      'Survey data can still be downloaded.';
+    updateSize();
+  } catch {
+    // Not set up yet: photos stay available.
+  }
+}
+
 async function showSignedIn(user) {
   initFullExport();
+  checkLowData();
   const meta = user.user_metadata || {};
   $('account-name').textContent = meta.full_name || meta.name || 'Signed in';
   $('account-email').textContent = user.email || '';

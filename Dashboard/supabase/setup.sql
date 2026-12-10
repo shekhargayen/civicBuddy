@@ -287,3 +287,256 @@ $$;
 -- Every 15 minutes (same name again = the job is updated, not duplicated).
 select cron.schedule('civicbuddy-storage-watch', '*/15 * * * *',
                      'select public.storage_watch_tick()');
+
+-- 7. Egress watch: an estimate of this billing cycle's downloads (egress).
+--    The free plan allows 5 GB per cycle; above it Supabase can block the
+--    project (402 errors). Supabase does not report egress to code (no API,
+--    and its logs carry no response sizes), so CivicBuddy counts the photo
+--    downloads it makes itself: the app (from v1.8.30), the dashboard, the
+--    data download page, the backup and the full export add their bytes
+--    with egress_add(). Not counted: survey data, sign-in, and phones on
+--    older app versions. An admin can correct the estimate from the
+--    dashboard with the figure on Supabase's usage page.
+--      below 80%    nothing
+--      80% to 95%   warning email (once per cycle)
+--      95% or more  low-data mode: the app, dashboard and data page show
+--                   only thumbnails and photos already downloaded; full
+--                   photos and photo ZIPs pause until the cycle resets;
+--                   email (once per cycle)
+--    Emails are sent by the backup workflow (mode "egress"), started like
+--    the storage watch's backups (Vault secret "github_token").
+--    Billing cycle day: 11 (first invoice 11 Oct 2026); change with
+--      update public.egress_watch set cycle_day = <day> where id = 1;
+--    Run this whole section again after any change; it is safe to repeat.
+create table if not exists public.egress_counter (
+  day date not null,              -- UTC day
+  source text not null,           -- app | dashboard | data-page | backup | export
+  bytes bigint not null default 0,
+  primary key (day, source)
+);
+alter table public.egress_counter enable row level security;
+
+create table if not exists public.egress_watch (
+  id int primary key default 1 check (id = 1),   -- always one row
+  cycle_day int not null default 11 check (cycle_day between 1 and 28),
+  limit_bytes bigint not null default 5000000000, -- free plan: 5 GB
+  checked_at timestamptz,
+  cycle_start date,
+  counted_bytes bigint,           -- counted by CivicBuddy this cycle
+  used_bytes bigint,              -- estimate (counted, or corrected)
+  egress_percent numeric,
+  low_data boolean not null default false,
+  calibrated_bytes bigint,        -- figure from Supabase's usage page
+  calibrated_counted bigint,      -- counted_bytes when it was entered
+  calibrated_at timestamptz,
+  warned_cycle date,              -- 80% email sent for this cycle
+  alerted_cycle date,             -- 95% email sent for this cycle
+  request_id bigint,
+  request_kind text,
+  requested_at timestamptz,
+  last_result text
+);
+alter table public.egress_watch enable row level security;
+insert into public.egress_watch (id) values (1) on conflict (id) do nothing;
+
+-- Called by the app, dashboard and data page (signed in) and by the backup
+-- and export (service key) after downloading photos.
+create or replace function public.egress_add(p_source text, p_bytes bigint)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null and coalesce(auth.role(), '') <> 'service_role' then
+    return;
+  end if;
+  if p_source not in ('app', 'dashboard', 'data-page', 'backup', 'export')
+     or p_bytes is null or p_bytes <= 0 or p_bytes > 500000000 then
+    return;
+  end if;
+  insert into public.egress_counter (day, source, bytes)
+  values ((now() at time zone 'utc')::date, p_source, p_bytes)
+  on conflict (day, source) do update
+    set bytes = public.egress_counter.bytes + excluded.bytes;
+end;
+$$;
+revoke all on function public.egress_add(text, bigint) from public, anon;
+grant execute on function public.egress_add(text, bigint) to authenticated, service_role;
+
+-- For the app, dashboard and data page: is low-data mode on, and until when?
+create or replace function public.egress_status()
+returns json
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select json_build_object(
+    'low_data', low_data,
+    'percent', egress_percent,
+    'resets_on', (cycle_start + interval '1 month')::date)
+  from public.egress_watch where id = 1;
+$$;
+revoke all on function public.egress_status() from public, anon;
+grant execute on function public.egress_status() to authenticated, service_role;
+
+create or replace function public.egress_watch_run()
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  w public.egress_watch%rowtype;
+  today date := (now() at time zone 'utc')::date;
+  cs date;
+  counted bigint;
+  used bigint;
+  pct numeric;
+  resp record;
+  token text;
+  kind text;
+  answered boolean := false;   -- GitHub's answer was read in this run
+begin
+  select * into w from public.egress_watch where id = 1 for update;
+  if not found then
+    return;
+  end if;
+
+  -- Start of the current billing cycle.
+  cs := make_date(extract(year from today)::int, extract(month from today)::int, w.cycle_day);
+  if cs > today then
+    cs := (cs - interval '1 month')::date;
+  end if;
+
+  select coalesce(sum(bytes), 0) into counted from public.egress_counter where day >= cs;
+  if w.calibrated_at is not null and (w.calibrated_at at time zone 'utc')::date >= cs then
+    used := w.calibrated_bytes + greatest(0, counted - coalesce(w.calibrated_counted, 0));
+  else
+    used := counted;
+  end if;
+  pct := round(used * 100.0 / w.limit_bytes, 1);
+
+  -- GitHub's answer to the last request (204 = workflow started).
+  if w.request_id is not null then
+    select r.status_code, r.error_msg, r.content into resp
+      from net._http_response r where r.id = w.request_id;
+    if found then
+      answered := true;
+      if resp.status_code = 204 then
+        w.last_result := 'GitHub started the ' || w.request_kind || ' email';
+      else
+        w.last_result := 'GitHub refused the ' || w.request_kind || ' email: '
+          || coalesce(resp.status_code::text, 'no answer') || ' '
+          || left(coalesce(resp.error_msg, resp.content, ''), 200);
+        -- Not sent: try again on the next check.
+        if w.request_kind = 'low-data' then
+          w.alerted_cycle := null;
+        else
+          w.warned_cycle := null;
+        end if;
+      end if;
+      w.request_id := null;
+    elsif w.requested_at < now() - interval '1 hour' then
+      w.last_result := 'No answer from GitHub for the ' || w.request_kind || ' email';
+      w.request_id := null;
+      answered := true;
+    end if;
+  end if;
+
+  if pct >= 95 and w.alerted_cycle is distinct from cs then
+    kind := 'low-data';
+  elsif pct >= 80 and pct < 95 and w.warned_cycle is distinct from cs then
+    kind := 'warning';
+  end if;
+
+  if kind is not null and w.request_id is null then
+    select s.decrypted_secret into token
+      from vault.decrypted_secrets s where s.name = 'github_token' limit 1;
+    if coalesce(trim(token), '') = '' then
+      w.last_result := 'Missing Vault secret github_token: cannot send the ' || kind || ' email';
+    else
+      w.request_id := net.http_post(
+        url := 'https://api.github.com/repos/shekhargayen/civicBuddy/actions/workflows/backup.yml/dispatches',
+        body := jsonb_build_object('ref', 'main',
+                  'inputs', jsonb_build_object('mode', 'egress', 'dry_run', 'false')),
+        headers := jsonb_build_object(
+          'Authorization', 'Bearer ' || trim(token),
+          'Accept', 'application/vnd.github+json',
+          'X-GitHub-Api-Version', '2022-11-28',
+          'User-Agent', 'civicbuddy-egress-watch',
+          'Content-Type', 'application/json'),
+        timeout_milliseconds := 20000);
+      w.request_kind := kind;
+      w.requested_at := now();
+      w.last_result := 'Asked GitHub to send the ' || kind || ' email';
+      if kind = 'low-data' then
+        w.alerted_cycle := cs;
+      else
+        w.warned_cycle := cs;
+      end if;
+    end if;
+  elsif kind is null and w.request_id is null and not answered then
+    w.last_result := case when pct >= 95 then 'Low-data mode on'
+                          when pct >= 80 then 'Above 80%, warning already sent'
+                          else 'Below 80%, nothing to do' end;
+  end if;
+
+  update public.egress_watch set
+    checked_at = now(),
+    cycle_start = cs,
+    counted_bytes = counted,
+    used_bytes = used,
+    egress_percent = pct,
+    low_data = pct >= 95,
+    warned_cycle = w.warned_cycle,
+    alerted_cycle = w.alerted_cycle,
+    request_id = w.request_id,
+    request_kind = w.request_kind,
+    requested_at = w.requested_at,
+    last_result = coalesce(w.last_result, 'Below 80%, nothing to do')
+  where id = 1;
+
+  -- Keep about three cycles of daily counts.
+  delete from public.egress_counter where day < cs - 100;
+end;
+$$;
+revoke all on function public.egress_watch_run() from public, anon, authenticated;
+grant execute on function public.egress_watch_run() to service_role;
+
+-- The dashboard's "Correct" button: the figure Supabase's usage page shows
+-- (in bytes) replaces the estimate for the rest of this cycle.
+create or replace function public.egress_calibrate(p_bytes bigint)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  w public.egress_watch%rowtype;
+  today date := (now() at time zone 'utc')::date;
+  cs date;
+  counted bigint;
+begin
+  if p_bytes is null or p_bytes < 0 then
+    raise exception 'Enter the egress shown by Supabase';
+  end if;
+  select * into w from public.egress_watch where id = 1;
+  cs := make_date(extract(year from today)::int, extract(month from today)::int, w.cycle_day);
+  if cs > today then
+    cs := (cs - interval '1 month')::date;
+  end if;
+  select coalesce(sum(bytes), 0) into counted from public.egress_counter where day >= cs;
+  update public.egress_watch
+    set calibrated_bytes = p_bytes, calibrated_counted = counted, calibrated_at = now()
+  where id = 1;
+  perform public.egress_watch_run();
+end;
+$$;
+revoke all on function public.egress_calibrate(bigint) from public, anon, authenticated;
+grant execute on function public.egress_calibrate(bigint) to service_role;
+
+-- Every 15 minutes, between the storage checks.
+select cron.schedule('civicbuddy-egress-watch', '7,22,37,52 * * * *',
+                     'select public.egress_watch_run()');

@@ -99,6 +99,7 @@ def main() -> int:
         previews = b.drive_read_json("state.json", {}).get("previews", {})
         missing = []
         from_supabase = 0
+        supabase_bytes = 0
         for path, dest in jobs.items():
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             src = os.path.join(originals, path)
@@ -111,8 +112,10 @@ def main() -> int:
                 with open(dest, "wb") as f:
                     f.write(data)
                 from_supabase += 1
+                supabase_bytes += len(data)
             except b.BackupError:
                 missing.append(path)
+        b.record_egress("export", supabase_bytes)
         # Proof: every photo in the ZIP must be its original, never a preview.
         #  - a shrunk photo must match the original size recorded when it was shrunk;
         #  - any other photo must match its current full size in Supabase.

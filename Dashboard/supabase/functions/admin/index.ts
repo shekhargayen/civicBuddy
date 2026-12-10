@@ -69,7 +69,7 @@ const runView = (r: any) => ({
 // ---------------------------------------------------------------- actions
 
 async function overview(admin: any) {
-  const [releases, backupRuns, releaseRuns, variable, runs, usage, surveys, users, watch] =
+  const [releases, backupRuns, releaseRuns, variable, runs, usage, surveys, users, watch, egress] =
     await Promise.all([
       gh("/releases?per_page=10"),
       gh("/actions/workflows/backup.yml/runs?per_page=25"),
@@ -80,6 +80,7 @@ async function overview(admin: any) {
       admin.from("surveys").select("id, user_id, created_at, survey_data"),
       admin.auth.admin.listUsers({ perPage: 1000 }),
       admin.from("storage_watch").select("*").eq("id", 1).maybeSingle(),
+      admin.from("egress_watch").select("*").eq("id", 1).maybeSingle(),
     ]);
 
   const buckets = usage.data ?? [];
@@ -112,6 +113,9 @@ async function overview(admin: any) {
     // Supabase's own 15-minute storage watch (setup.sql section 6).
     watch: watch.data ?? null,
     watchError: watch.error?.message ?? null,
+    // Estimate of this billing cycle's downloads (setup.sql section 7).
+    egress: egress.data ?? null,
+    egressError: egress.error?.message ?? null,
     storage: {
       usedMb: Math.round(usedBytes / 1e5) / 10,
       limitMb: STORAGE_LIMIT_MB,
@@ -210,6 +214,18 @@ async function healthReport(admin: any) {
         detail: `Last check ${Math.round(mins)} min ago · ${w.storage_percent}%${w.last_result ? ` · ${w.last_result}` : ""}`.slice(0, 200),
       };
     }),
+    check("Backup", "Egress watch (every 15 min)", async () => {
+      const { data: w, error } = await admin.from("egress_watch").select("*").eq("id", 1).maybeSingle();
+      if (error) return { status: "fail", detail: "Not set up: run section 7 of setup.sql" };
+      if (!w?.checked_at) return { status: "fail", detail: "Has never run: run section 7 of setup.sql" };
+      const mins = (Date.now() - new Date(w.checked_at).getTime()) / 6e4;
+      const broken = /refused|Missing|No answer/.test(w.last_result ?? "");
+      const pct = Number(w.egress_percent ?? 0);
+      return {
+        status: mins > 40 || broken || pct >= 95 ? "fail" : pct >= 80 ? "warn" : "ok",
+        detail: `Downloads this cycle about ${(Number(w.used_bytes ?? 0) / 1e9).toFixed(2)} of ${(Number(w.limit_bytes) / 1e9).toFixed(0)} GB (${pct}%)${w.low_data ? " · LOW-DATA MODE" : ""} · checked ${Math.round(mins)} min ago`.slice(0, 200),
+      };
+    }),
     check("Backup", "Free space automatically", async () => {
       const v = await gh("/actions/variables/FREE_SPACE").catch(() => null);
       return { status: v?.value === "1" ? "ok" : "warn", detail: v?.value === "1" ? "On" : "Off: storage will not be freed" };
@@ -303,6 +319,16 @@ async function liveRuns() {
 
 // Last check of Supabase's storage watch, for the Live jobs card (small and
 // fast: it is read every 2 seconds around each quarter hour).
+// The dashboard's "Correct" button: the egress figure from Supabase's usage
+// page replaces CivicBuddy's own estimate for the rest of this cycle.
+async function setEgressUsage(admin: any, gb: number) {
+  if (!Number.isFinite(gb) || gb < 0 || gb > 1000) throw new Error("Enter the egress in GB, e.g. 2.35");
+  const { error } = await admin.rpc("egress_calibrate", { p_bytes: Math.round(gb * 1e9) });
+  if (error) throw new Error(error.message);
+  const { data } = await admin.from("egress_watch").select("*").eq("id", 1).maybeSingle();
+  return data;
+}
+
 async function watchStatus(admin: any) {
   const { data, error } = await admin.from("storage_watch")
     .select("checked_at, storage_percent, used_mb, last_result, requested_at, request_kind")
@@ -759,6 +785,7 @@ Deno.serve(async (req) => {
       case "dispatch": return json(await dispatchWorkflow(Number(p.workflowId), p.inputs ?? {}));
       case "runBackup": return json(await runBackup(p.mode, !!p.dryRun));
       case "setFreeSpace": return json(await setFreeSpace(!!p.on));
+      case "setEgressUsage": return json(await setEgressUsage(admin, Number(p.gb)));
       case "release": return json(await release(String(p.version ?? ""), user.email));
       case "listSurveys": return json(await listSurveys(admin));
       case "deleteSurvey": return json(await deleteSurvey(admin, Number(p.id)));

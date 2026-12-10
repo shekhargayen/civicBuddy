@@ -128,6 +128,18 @@ The app and the dashboard show a **small thumbnail** of each photo in lists and 
 - Thumbnails are not copied to Drive and are not checked by *verify*: they can always be made again.
 - A problem here never fails the backup; the missing ones are made next run.
 
+### Egress watch (downloads)
+
+Besides 1 GB of storage, the free plan allows **5 GB of downloads (egress) per billing cycle** (CivicBuddy's cycle starts on the 11th). Supabase cannot report egress to code, so CivicBuddy **counts its own photo downloads**: the app (from v1.8.30), the dashboard, the data download page, the backup and the full export add their bytes to a counter (`setup.sql` section 7). Every 15 minutes Supabase adds up the cycle:
+
+| Downloads this cycle | What happens |
+|---|---|
+| below 80% | nothing |
+| 80–95% | 📧 warning email (once per cycle) |
+| 95% or more | 🔒 **low-data mode**: app, dashboard and data page show only thumbnails and photos already downloaded; full photos and photo ZIPs pause until the reset; 📧 email (once per cycle) |
+
+The emails are sent by this workflow in mode `egress`, started by Supabase like the storage watch's backups. Survey data, sign-in and phones on older app versions are not counted, so the dashboard's **Correct with Supabase's figure** button (Overview → Health) replaces the estimate with the real figure from Supabase's usage page.
+
 ---
 
 ## 3. Storage levels (summary)
@@ -240,7 +252,7 @@ DRY_RUN=1 ./run_local.sh weekly    # test: reads everything, changes nothing
 ```
 
 **On GitHub:** Actions → *CivicBuddy backup* → *Run workflow* → choose
-`weekly`, `check` or `thumbnails`, tick *Dry run* to test.
+`weekly`, `check`, `thumbnails` or `egress`, tick *Dry run* to test.
 
 **Turning on freeing space (phase 2):** Settings → Secrets and variables →
 Actions → *Variables* → new variable `FREE_SPACE` = `1`.

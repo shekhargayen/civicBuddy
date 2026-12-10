@@ -372,3 +372,7 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 /* Live jobs: progress bar under each running job */
 .live-progress { padding: 2px 14px 10px 54px; display: grid; gap: 4px; background: var(--surface); }
 @media (max-width: 600px) { .live-progress { padding-left: 14px; } }
+
+/* "Correct with Supabase's figure" under Downloads this month */
+button.link { background: none; border: 0; padding: 0; cursor: pointer; font-family: inherit; }
+.health li.egress-fix { background: none; padding: 0 12px; justify-content: flex-end; }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -6,6 +7,11 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'survey_service.dart';
+
+/// Thrown instead of downloading a full photo while low-data mode is on.
+class PhotoPausedException implements Exception {
+  const PhotoPausedException();
+}
 
 /// Survey photos kept on this phone, so each one is downloaded from Supabase
 /// once instead of every time a screen shows it (the free plan allows 5 GB of
@@ -39,6 +45,23 @@ class PhotoCache {
   // Photos from before thumbnails existed, until the backup makes theirs.
   static final Set<String> _noThumb = {};
 
+  // Low-data mode (egress watch, Dashboard/supabase/setup.sql section 7):
+  // when CivicBuddy has used 95% of its monthly download allowance, only
+  // thumbnails and photos already on the phone are shown until it resets.
+  static bool _lowData = false;
+  static DateTime? _lowDataUntil;
+  static DateTime _statusAt = DateTime.fromMillisecondsSinceEpoch(0);
+  static Future<void>? _statusCheck;
+
+  static bool get isLowData => _lowData;
+
+  /// The day the monthly allowance resets (UTC), while low-data mode is on.
+  static DateTime? get lowDataUntil => _lowDataUntil;
+
+  // Downloaded bytes not yet added to the egress count.
+  static int _pendingBytes = 0;
+  static Timer? _flushTimer;
+
   /// Where the thumbnail of the photo at [path] is stored.
   static String thumbPathOf(String path) => path.endsWith('.jpg')
       ? '${path.substring(0, path.length - 4)}.thumb.jpg'
@@ -51,6 +74,7 @@ class PhotoCache {
         await _thumbs.getFileFromCache(thumb) ??
         await _full.getFileFromCache(path);
     if (cached != null) return cached.file;
+    await _checkStatus();
     if (!_noThumb.contains(path)) {
       try {
         return await _download(_thumbs, thumb);
@@ -58,13 +82,17 @@ class PhotoCache {
         _noThumb.add(path);
       }
     }
+    if (_lowData) throw const PhotoPausedException();
     return _download(_full, path);
   });
 
-  /// The full photo at [path].
+  /// The full photo at [path]; throws [PhotoPausedException] in low-data
+  /// mode unless it is already on the phone.
   static Future<File> full(String path) => _once('f:$path', () async {
     final cached = await _full.getFileFromCache(path);
     if (cached != null) return cached.file;
+    await _checkStatus();
+    if (_lowData) throw const PhotoPausedException();
     return _download(_full, path);
   });
 
@@ -87,7 +115,57 @@ class PhotoCache {
         .from(SurveyService.photoBucket)
         .createSignedUrl(path, 600);
     final info = await cache.downloadFile(url, key: path);
+    _count(await info.file.length());
     return info.file;
+  }
+
+  /// Asks Supabase whether low-data mode is on, at most every 10 minutes.
+  static Future<void> _checkStatus() {
+    final check = _statusCheck;
+    if (check != null &&
+        DateTime.now().difference(_statusAt) < const Duration(minutes: 10)) {
+      return check;
+    }
+    _statusAt = DateTime.now();
+    return _statusCheck = _loadStatus();
+  }
+
+  static Future<void> _loadStatus() async {
+    try {
+      final status = await Supabase.instance.client
+          .rpc('egress_status')
+          .timeout(const Duration(seconds: 5));
+      if (status is Map) {
+        _lowData = status['low_data'] == true;
+        _lowDataUntil = DateTime.tryParse(
+          status['resets_on']?.toString() ?? '',
+        );
+      }
+    } catch (_) {
+      // Not set up, or offline: keep the last answer.
+    }
+  }
+
+  /// Adds downloaded bytes to the monthly download estimate (sent in one
+  /// request every 30 seconds).
+  static void _count(int bytes) {
+    _pendingBytes += bytes;
+    _flushTimer ??= Timer(const Duration(seconds: 30), _flush);
+  }
+
+  static Future<void> _flush() async {
+    _flushTimer = null;
+    final bytes = _pendingBytes;
+    _pendingBytes = 0;
+    if (bytes <= 0) return;
+    try {
+      await Supabase.instance.client.rpc(
+        'egress_add',
+        params: {'p_source': 'app', 'p_bytes': bytes},
+      );
+    } catch (_) {
+      // Best effort.
+    }
   }
 }
 

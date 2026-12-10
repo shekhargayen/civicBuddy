@@ -6,6 +6,8 @@ Modes
 -----
   weekly   Full backup (database + new photos) to Google Drive, verify,
            report, tidy old database exports, then handle the storage level.
+  egress   Email about this billing cycle's downloads (started by Supabase's
+           egress watch at 80% and 95%; see "Egress" below).
   thumbnails  Make the missing thumbnails only (also done by every full
            backup; see "Thumbnails" below).
   check    Quick storage check (started by Supabase's 15-minute storage
@@ -27,6 +29,11 @@ viewing photos uses far less of Supabase's monthly download allowance (egress).
 The app uploads one with every new photo; the backup makes the missing ones
 from the originals in Google Drive (no Supabase egress). Thumbnails are not
 copied to Drive: they can always be made again.
+
+Egress: Supabase's free plan allows 5 GB of downloads per billing cycle.
+Supabase cannot report that figure to code, so CivicBuddy counts its own
+photo downloads (Dashboard/supabase/setup.sql section 7); this script adds
+the bytes it downloads (backup and export) with record_egress().
 
 Alert emails (Resend, secrets RESEND_API_KEY and ALERT_EMAIL): storage above
 80% (once a day), space freed above 90%, and any failure. Mode "test-email"
@@ -242,6 +249,20 @@ def sb(method: str, path: str, **kwargs) -> requests.Response:
         raise BackupError(f"Supabase {method} {path.split('?')[0]} -> "
                           f"{response.status_code}: {response.text[:200]}")
     return response
+
+
+def record_egress(source: str, nbytes: int) -> None:
+    """Adds downloaded bytes to the egress watch's count. Best effort."""
+    if nbytes <= 0 or DRY_RUN:
+        return
+    try:
+        while nbytes > 0:
+            part = min(nbytes, 400_000_000)   # egress_add takes up to 500 MB a call
+            sb("POST", "/rest/v1/rpc/egress_add",
+               json={"p_source": source, "p_bytes": part})
+            nbytes -= part
+    except BackupError as e:
+        log(f"(could not add to the egress count: {e})")
 
 
 def fetch_surveys() -> list:
@@ -521,6 +542,7 @@ def backup_photos(supabase_photos: dict, state: dict, work: str) -> int:
     with ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(download, todo))
 
+    record_egress("backup", done["bytes"])
     rclone("copy", staging, f"{DRIVE}/photos", "--transfers", "8")
     log(f"Uploaded {len(todo)} photos ({mb(done['bytes'])}) to Drive")
     shutil.rmtree(staging, ignore_errors=True)
@@ -837,12 +859,51 @@ def thumbnails_run() -> int:
         shutil.rmtree(work, ignore_errors=True)
 
 
-MODE_NAMES = {"weekly": "full backup", "check": "storage check", "thumbnails": "thumbnail run"}
+def egress_run() -> int:
+    """Emails about this billing cycle's downloads, when Supabase's egress
+    watch asks (80%: warning; 95%: low-data mode is on)."""
+    check_settings()
+    rows = sb("GET", "/rest/v1/egress_watch?id=eq.1&select=*").json()
+    if not rows or rows[0].get("egress_percent") is None:
+        log("Egress watch has not run yet (setup.sql section 7)")
+        return 0
+    w = rows[0]
+    pct = float(w["egress_percent"])
+    used, limit = int(w.get("used_bytes") or 0), int(w["limit_bytes"])
+    start = datetime.fromisoformat(w["cycle_start"])
+    resets = (start.replace(month=start.month % 12 + 1,
+                            year=start.year + (start.month == 12))).strftime("%d %b %Y")
+    REPORT["egress_percent"] = round(pct)
+    log(f"Egress this cycle (estimate): {mb(used)} of {mb(limit)} ({pct:.0f}%), resets {resets}")
+    note = ("This is CivicBuddy's own count of the photos it downloaded; Supabase's usage "
+            "page has the exact figure, and the dashboard can correct the estimate with it.")
+    if w.get("low_data"):
+        send_email(f"CivicBuddy: downloads at {pct:.0f}% of the monthly limit, low-data mode on",
+                   [f"Supabase egress this billing cycle is about {mb(used)} of {mb(limit)} ({pct:.0f}%).",
+                    "Low-data mode is on: the app, the dashboard and the data download page show "
+                    "only thumbnails and photos already downloaded. Full photos and photo ZIPs are "
+                    f"paused until the cycle resets on {resets}. Full exports from Google Drive still work.",
+                    "Above 100%, Supabase can block the project after its grace period. To lift the "
+                    "pause early, upgrade the Supabase plan.", note])
+        return 2
+    if pct >= 80:
+        send_email(f"CivicBuddy: downloads at {pct:.0f}% of the monthly limit",
+                   [f"Supabase egress this billing cycle is about {mb(used)} of {mb(limit)} ({pct:.0f}%), "
+                    f"and resets on {resets}.",
+                    "At 95% low-data mode starts: full photos and photo ZIPs pause until the reset. "
+                    "Avoid downloading photos in bulk until then.", note])
+        return 2
+    log("Below 80%: nothing to do")
+    return 0
+
+
+MODE_NAMES = {"weekly": "full backup", "check": "storage check", "thumbnails": "thumbnail run",
+              "egress": "egress check"}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("mode", choices=["weekly", "check", "thumbnails", "test-email"])
+    parser.add_argument("mode", choices=["weekly", "check", "thumbnails", "egress", "test-email"])
     args = parser.parse_args()
     if args.mode == "test-email":
         ok = send_email("CivicBuddy: test email",
@@ -855,7 +916,8 @@ def main() -> int:
         log("DRY RUN: nothing will be changed")
     try:
         code = {"weekly": lambda: full_run("weekly"),
-                "thumbnails": thumbnails_run}.get(args.mode, check_run)()
+                "thumbnails": thumbnails_run,
+                "egress": egress_run}.get(args.mode, check_run)()
     except BackupError as e:
         print(f"::error::{e}")
         log(f"FAILED: {e}")
@@ -866,7 +928,8 @@ def main() -> int:
         return 1
     status = {0: "success", 2: "warning"}.get(code, "failed")
     percent = REPORT.get("storage_percent")
-    message = (f"Storage {percent}% full" if status == "warning" else
+    message = (f"Egress {REPORT.get('egress_percent')}% of the monthly limit" if args.mode == "egress" else
+               f"Storage {percent}% full" if status == "warning" else
                "Backup finished" if "photos" in REPORT else
                f"Thumbnails: {REPORT.get('thumbnails', 0)} made" if args.mode == "thumbnails" else
                f"Storage check: {percent}%")
