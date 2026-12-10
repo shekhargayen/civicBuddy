@@ -153,6 +153,8 @@ const cycleEnd = (start) => {
 };
 
 function egressInfo(e, err) {
+  // An older admin Edge Function does not send the egress figures at all.
+  if (e === undefined && !err) return ['warn', 'Deploy the admin Edge Function again to see this'];
   if (err || !e) return ['warn', 'Not set up: run section 7 of setup.sql'];
   if (!e.checked_at) return ['warn', 'Waiting for the first check'];
   const pct = Number(e.egress_percent ?? 0);
