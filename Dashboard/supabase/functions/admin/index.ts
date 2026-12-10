@@ -83,6 +83,14 @@ async function overview(admin: any) {
       admin.from("egress_watch").select("*").eq("id", 1).maybeSingle(),
     ]);
 
+  // This cycle's counted downloads per source (app, dashboard, ...).
+  const egressSources: Record<string, number> = {};
+  if (egress.data?.cycle_start) {
+    const { data: rows } = await admin.from("egress_counter").select("source, bytes")
+      .gte("day", egress.data.cycle_start);
+    for (const r of rows ?? []) egressSources[r.source] = (egressSources[r.source] ?? 0) + Number(r.bytes);
+  }
+
   const buckets = usage.data ?? [];
   const usedBytes = buckets.reduce((s: number, b: any) => s + Number(b.bytes), 0);
 
@@ -116,6 +124,7 @@ async function overview(admin: any) {
     // Estimate of this billing cycle's downloads (setup.sql section 7).
     egress: egress.data ?? null,
     egressError: egress.error?.message ?? null,
+    egressSources,
     storage: {
       usedMb: Math.round(usedBytes / 1e5) / 10,
       limitMb: STORAGE_LIMIT_MB,

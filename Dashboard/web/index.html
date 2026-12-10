@@ -95,19 +95,34 @@
             <div id="buckets" class="muted small"></div>
           </div>
           <div class="card">
-            <div class="card-head"><h2>Health</h2></div>
-            <ul class="health" id="health"></ul>
+            <div class="card-head"><h2>Supabase egress (downloads)</h2><span class="pill" id="egress-pill"></span></div>
+            <div class="gauge-wrap">
+              <svg viewBox="0 0 120 120" class="gauge"><circle cx="60" cy="60" r="50" class="g-bg"/><circle cx="60" cy="60" r="50" class="g-fg" id="egress-arc"/></svg>
+              <div class="gauge-text"><b id="egress-pct">–</b><small id="egress-gb"></small></div>
+            </div>
+            <div class="levels">
+              <span><i class="dot ok"></i>&lt; 80% normal</span>
+              <span><i class="dot warn"></i>80–95% warning</span>
+              <span><i class="dot bad"></i>&ge; 95% low-data mode</span>
+            </div>
+            <div id="egress-detail" class="muted small"></div>
+            <div class="egress-fix"><button class="link" id="egress-fix" type="button" hidden
+              title="Enter the egress figure from Supabase's usage page">Correct with Supabase's figure</button></div>
           </div>
         </div>
         <div class="grid two">
           <div class="card">
+            <div class="card-head"><h2>Health</h2></div>
+            <ul class="health" id="health"></ul>
+          </div>
+          <div class="card">
             <div class="card-head"><h2>Latest release</h2><a class="link" href="#releases" data-tab="releases">All releases →</a></div>
             <div id="latest-release"></div>
           </div>
-          <div class="card">
-            <div class="card-head"><h2>Last backups</h2><a class="link" href="#backups" data-tab="backups">Details →</a></div>
-            <div id="recent-backups"></div>
-          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Last backups</h2><a class="link" href="#backups" data-tab="backups">Details →</a></div>
+          <div id="recent-backups"></div>
         </div>
       </section>
 

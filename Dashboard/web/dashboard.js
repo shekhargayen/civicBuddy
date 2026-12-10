@@ -145,31 +145,68 @@ window.addEventListener('popstate', () => {
 // low-data mode is on: only thumbnails and photos already downloaded.
 let lowData = false;
 let lowDataUntil = '';
-const cycleEnd = (start) => {
-  if (!start) return '';
-  const d = new Date(`${start}T00:00:00Z`);
-  d.setUTCMonth(d.getUTCMonth() + 1);
-  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
-};
 
-function egressInfo(e, err) {
-  // An older admin Edge Function does not send the egress figures at all.
-  if (e === undefined && !err) return ['warn', 'Deploy the admin Edge Function again to see this'];
-  if (err || !e) return ['warn', 'Not set up: run section 7 of setup.sql'];
-  if (!e.checked_at) return ['warn', 'Waiting for the first check'];
-  const pct = Number(e.egress_percent ?? 0);
-  const corrected = e.calibrated_at && e.cycle_start && e.calibrated_at.slice(0, 10) >= e.cycle_start;
-  return [e.low_data ? 'bad' : pct >= 80 ? 'warn' : 'ok',
-    `${e.low_data ? 'Low-data mode · ' : ''}about ${(Number(e.used_bytes || 0) / 1e9).toFixed(2)} of ${(Number(e.limit_bytes) / 1e9).toFixed(0)} GB (${pct}%) · ${corrected ? 'corrected' : 'estimate'} · resets ${cycleEnd(e.cycle_start)}`];
+const SOURCE_NAMES = { app: 'app', dashboard: 'dashboard', 'data-page': 'data page', backup: 'backup', export: 'full export' };
+const gbText = (bytes) => (Number(bytes || 0) / 1e9).toFixed(2);
+let egressStatus = null;   // from egress_status(), for viewers of an older Edge Function
+
+// The egress gauge on the Overview, like the storage gauge.
+function renderEgress() {
+  const e = data?.egress;
+  let pct = null;
+  let detail = '';
+  if (e?.checked_at) {
+    pct = Number(e.egress_percent || 0);
+    $('egress-gb').textContent = `${gbText(e.used_bytes)} of ${(Number(e.limit_bytes) / 1e9).toFixed(0)} GB`;
+    const corrected = e.calibrated_at && e.cycle_start && e.calibrated_at.slice(0, 10) >= e.cycle_start;
+    const sources = Object.entries(data.egressSources || {}).filter(([, b]) => b > 0)
+      .sort((x, y) => y[1] - x[1]).map(([k, b]) => `${SOURCE_NAMES[k] || k} ${gbText(b)} GB`).join(' · ');
+    detail = `This billing cycle: ${cycleRange(e.cycle_start)}. `
+      + (corrected
+        ? `Set to Supabase's figure ${when(e.calibrated_at)}, plus downloads since. `
+        : "Estimate: photo downloads counted by CivicBuddy; Supabase's usage page has the exact figure. ")
+      + (sources ? `Counted: ${sources}. ` : 'Nothing counted yet this cycle. ')
+      + `Checked ${ago(e.checked_at)}.`;
+  } else if (egressStatus && egressStatus.percent != null) {
+    pct = Number(egressStatus.percent);
+    $('egress-gb').textContent = 'of 5 GB';
+    detail = 'Deploy the admin Edge Function again to see GB, sources and the correct button.';
+  } else if (data?.egressError) {
+    detail = 'Not set up: run section 7 of setup.sql.';
+  } else {
+    detail = e === null ? 'Waiting for the first check (every 15 minutes).' : 'Deploy the admin Edge Function again to see this.';
+  }
+  const level = pct == null ? 'idle' : (e?.low_data || egressStatus?.low_data || pct >= 95) ? 'bad' : pct >= 80 ? 'warn' : 'ok';
+  const arc = $('egress-arc');
+  arc.style.stroke = pct == null ? 'var(--line)' : `var(--${level})`;
+  arc.style.strokeDashoffset = String(314.16 * (1 - Math.min(pct ?? 0, 100) / 100));
+  $('egress-pct').textContent = pct == null ? '–' : `${pct.toFixed(1)}%`;
+  if (pct == null) $('egress-gb').textContent = '';
+  $('egress-pill').className = `pill ${level === 'idle' ? '' : level}`;
+  $('egress-pill').textContent = { ok: 'Normal', warn: 'Warning', bad: 'Low-data mode', idle: 'Not available' }[level];
+  $('egress-detail').textContent = detail;
+  $('egress-fix').hidden = !e?.checked_at;
+}
+
+function cycleRange(start) {
+  if (!start) return '';
+  const a = new Date(`${start}T00:00:00Z`);
+  const b = new Date(a);
+  b.setUTCMonth(b.getUTCMonth() + 1);
+  b.setUTCDate(b.getUTCDate() - 1);
+  const f = (d) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  return `${f(a)} – ${f(b)}`;
 }
 
 async function refreshEgressStatus() {
   try {
     const { data: st, error } = await client.rpc('egress_status');
     if (error || !st) return;
+    egressStatus = st;
     lowData = !!st.low_data;
     lowDataUntil = st.resets_on ? new Date(`${st.resets_on}T00:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '';
   } catch { /* not set up yet */ }
+  if (role !== 'viewer' && data) renderEgress();
 }
 
 // Photo bytes this page downloaded from Supabase, sent every 15 seconds.
@@ -190,8 +227,7 @@ async function flushEgress() {
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushEgress(); });
 
-$('health').addEventListener('click', async (e) => {
-  if (!e.target.closest('#egress-fix')) return;
+$('egress-fix').addEventListener('click', async () => {
   const answer = prompt("Egress shown on Supabase's usage page, in GB (for example 2.35).\nIt replaces CivicBuddy's estimate for the rest of this billing cycle.");
   if (answer == null || answer.trim() === '') return;
   const gb = Number(answer.replace(',', '.'));
@@ -243,19 +279,16 @@ function renderOverview() {
   const lastJob = backupWorkflow[0];
   const [watchCls, watchText] = watchInfo(data.watch, data.watchError);
   const lastBuild = releaseWorkflow[0];
-  const [egressCls, egressText] = egressInfo(data.egress, data.egressError);
   const health = [
     lastBuild && ['Last app build', state(lastBuild.status, lastBuild.conclusion)[0], `${lastBuild.conclusion ?? lastBuild.status} · ${ago(lastBuild.created_at)}`],
     ['Storage watch', watchCls, watchText],
     ['Next storage check', 'info', nextCheckText(), 'next-check'],
     lastJob && ['Last backup job', state(lastJob.status, lastJob.conclusion)[0], `${lastJob.conclusion ?? lastJob.status} · ${ago(lastJob.created_at)}`],
     ['Next weekly backup', 'info', when(nextSunday().toISOString())],
-    ['Downloads this month', egressCls, egressText],
   ].filter(Boolean);
   $('health').innerHTML = health.map(([name, cls, text, id]) =>
-    `<li><i class="dot ${cls}"></i><b>${esc(name)}</b><small${id ? ` id="${id}"` : ''}>${esc(text)}</small></li>`).join('')
-    + (data.egress ? `<li class="egress-fix"><button class="link" id="egress-fix" type="button"
-        title="Enter the egress figure from Supabase's usage page">Correct with Supabase's figure</button></li>` : '');
+    `<li><i class="dot ${cls}"></i><b>${esc(name)}</b><small${id ? ` id="${id}"` : ''}>${esc(text)}</small></li>`).join('');
+  renderEgress();
 
   $('latest-release').innerHTML = latest
     ? `<div class="rel-mini"><b style="font-size:20px">${esc(latest.tag)}</b>

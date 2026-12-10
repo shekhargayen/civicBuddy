@@ -375,4 +375,5 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 
 /* "Correct with Supabase's figure" under Downloads this month */
 button.link { background: none; border: 0; padding: 0; cursor: pointer; font-family: inherit; }
-.health li.egress-fix { background: none; padding: 0 12px; justify-content: flex-end; }
+.egress-fix { text-align: center; margin-top: 8px; }
+#egress-detail { text-align: center; }
