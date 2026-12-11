@@ -107,13 +107,24 @@ class PhotoCache {
     await Future.wait([_thumbs.emptyCache(), _full.emptyCache()]);
   }
 
+  // The block body matters: `() => _loading.remove(key)` would return the
+  // removed future itself, and whenComplete would then wait for the future it
+  // is completing, forever (photos stuck loading in v1.8.28 to v1.8.30).
   static Future<File> _once(String key, Future<File> Function() load) =>
-      _loading[key] ??= load().whenComplete(() => _loading.remove(key));
+      _loading[key] ??= load().whenComplete(() {
+        _loading.remove(key);
+      });
+
+  /// A signed link to the file at [path], valid for an hour.
+  static Future<String> signedUrl(String path) => Supabase
+      .instance
+      .client
+      .storage
+      .from(SurveyService.photoBucket)
+      .createSignedUrl(path, 3600);
 
   static Future<File> _download(CacheManager cache, String path) async {
-    final url = await Supabase.instance.client.storage
-        .from(SurveyService.photoBucket)
-        .createSignedUrl(path, 600);
+    final url = await signedUrl(path);
     final info = await cache.downloadFile(url, key: path);
     _count(await info.file.length());
     return info.file;
@@ -196,21 +207,60 @@ class SurveyPhotoImage extends StatefulWidget {
 }
 
 class _SurveyPhotoImageState extends State<SurveyPhotoImage> {
-  late Future<File> _file = _load();
+  late Future<_PhotoSource> _source = _load();
 
-  Future<File> _load() => widget.full
-      ? PhotoCache.full(widget.path)
-      : PhotoCache.thumbnail(widget.path);
+  Future<_PhotoSource> _load() async {
+    try {
+      final file = widget.full
+          ? await PhotoCache.full(widget.path)
+          : await PhotoCache.thumbnail(widget.path);
+      return _PhotoSource(file: file);
+    } on PhotoPausedException {
+      rethrow;
+    } catch (error, stack) {
+      debugPrint('CivicBuddy: photo cache failed for ${widget.path}: $error');
+      debugPrintStack(stackTrace: stack, maxFrames: 8);
+      return _network();
+    }
+  }
+
+  // The way photos were shown before the cache (v1.8.27): a signed link,
+  // straight from the network. Used when the cache fails on this phone, so a
+  // photo always shows. The thumbnail is tried first; Supabase refuses to
+  // sign a link to a file that does not exist.
+  Future<_PhotoSource> _network() async {
+    if (!widget.full) {
+      try {
+        return _PhotoSource(
+          url: await PhotoCache.signedUrl(PhotoCache.thumbPathOf(widget.path)),
+        );
+      } catch (_) {
+        // No thumbnail yet: the full photo below.
+      }
+    }
+    return _PhotoSource(url: await PhotoCache.signedUrl(widget.path));
+  }
+
+  void _fallBackToNetwork() {
+    if (!mounted) return;
+    setState(() => _source = _network());
+  }
 
   @override
   void didUpdateWidget(SurveyPhotoImage old) {
     super.didUpdateWidget(old);
-    if (old.path != widget.path || old.full != widget.full) _file = _load();
+    if (old.path != widget.path || old.full != widget.full) {
+      _source = _load();
+    }
   }
 
   Widget _error(BuildContext context) =>
       widget.error?.call(context) ??
       const Center(child: Icon(Icons.broken_image_outlined));
+
+  Widget _loading(BuildContext context) =>
+      widget.loading?.call(context) ??
+      const Center(child: CircularProgressIndicator(strokeWidth: 2));
 
   @override
   Widget build(BuildContext context) {
@@ -222,23 +272,52 @@ class _SurveyPhotoImageState extends State<SurveyPhotoImage> {
         ? (width * MediaQuery.devicePixelRatioOf(context) * 1.5).round()
         : null;
 
-    return FutureBuilder<File>(
-      future: _file,
+    return FutureBuilder<_PhotoSource>(
+      future: _source,
       builder: (context, snapshot) {
         if (snapshot.hasError) return _error(context);
-        if (!snapshot.hasData) {
-          return widget.loading?.call(context) ??
-              const Center(child: CircularProgressIndicator(strokeWidth: 2));
+        final source = snapshot.data;
+        if (source == null) return _loading(context);
+
+        final file = source.file;
+        if (file != null) {
+          return Image.file(
+            file,
+            width: widget.width,
+            height: widget.height,
+            fit: widget.fit,
+            cacheWidth: decodeWidth,
+            errorBuilder: (context, error, _) {
+              // A cached file this phone cannot show: try the network.
+              debugPrint('CivicBuddy: cached photo unreadable: $error');
+              WidgetsBinding.instance.addPostFrameCallback(
+                (_) => _fallBackToNetwork(),
+              );
+              return _loading(context);
+            },
+          );
         }
-        return Image.file(
-          snapshot.data!,
+
+        return Image.network(
+          source.url!,
           width: widget.width,
           height: widget.height,
           fit: widget.fit,
           cacheWidth: decodeWidth,
+          loadingBuilder: (context, child, progress) =>
+              progress == null ? child : _loading(context),
           errorBuilder: (context, _, _) => _error(context),
         );
       },
     );
   }
+}
+
+/// Where a [SurveyPhotoImage] shows its photo from: a file in the cache, or a
+/// signed link when the cache does not work on this phone.
+class _PhotoSource {
+  const _PhotoSource({this.file, this.url});
+
+  final File? file;
+  final String? url;
 }
