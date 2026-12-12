@@ -1,0 +1,90 @@
+name: my_app
+
+description: "CivicBuddy - field surveys of garbage hotspots with GPS, photos and questionnaires."
+
+publish_to: 'none'
+
+version: 1.8.31+47
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  cupertino_icons: ^1.0.8
+
+  camera: ^0.12.0+2
+  geolocator: ^14.0.3
+  geocoding: ^4.0.0
+
+  shared_preferences: ^2.5.5
+
+  supabase_flutter: ^2.17.2
+
+  # In-app updates from GitHub releases (Android).
+  http: ^1.5.0
+  package_info_plus: ^10.2.1
+  path_provider: ^2.1.6
+  open_filex: ^4.7.0
+
+  flutter_native_splash: ^2.4.8
+  flutter_dotenv: ^6.0.1
+  google_sign_in: ^7.2.0
+  crypto: ^3.0.8
+  flutter_image_compress: ^2.5.1
+  url_launcher: ^6.3.3
+  flutter_local_notifications: ^22.3.3
+  firebase_core: ^5.1.0
+  firebase_messaging: ^17.0.1
+  connectivity_plus: ^7.3.1
+  flutter_map: ^8.3.2
+  latlong2: ^0.9.1
+  flutter_map_marker_cluster: ^8.2.2
+  flutter_cache_manager: ^3.6.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^6.0.0
+
+  flutter_launcher_icons: ^0.14.4
+
+flutter_launcher_icons:
+  android: true
+  # iOS icons are already generated and use iOS's own shape; leave them.
+  ios: false
+  image_path: "assets/icon/app_icon_android.png"
+  # Android 7 and older: pre-made white circle with the logo inside.
+  image_path_android: "assets/icon/icon_legacy.png"
+  # Android 8+: adaptive icon (white background, logo inside the safe zone),
+  # so every launcher shape shows the same white icon with the logo centred.
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: "assets/icon/icon_foreground.png"
+  min_sdk_android: 21
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - .env
+    # app_icon_android.png / app_icon_ios.png are only used by the launcher
+    # icon and splash generators, so they are not bundled into the app.
+    - assets/icon/app_icon.png
+
+flutter_native_splash:
+  color: "#F5F8F5"
+  color_dark: "#0F1712"
+
+  image: assets/icon/app_icon_android.png
+
+  android: true
+  ios: true
+
+  ios_content_mode: center
+
+  android_12:
+    color: "#F5F8F5"
+    color_dark: "#0F1712"
+    image: assets/icon/app_icon_android.png

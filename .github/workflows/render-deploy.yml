@@ -1,0 +1,26 @@
+# Redeploy the website on Render when the admin dashboard changes.
+# Render's Root Directory is webpage/, so it does not notice Dashboard/ changes
+# by itself. Needs the RENDER_DEPLOY_HOOK secret (Render -> Settings -> Deploy Hook).
+name: Deploy website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Dashboard/web/**"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render deploy
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::warning::RENDER_DEPLOY_HOOK secret not set; deploy on Render by hand."
+            exit 0
+          fi
+          curl -fsS -X POST "$HOOK" > /dev/null
+          echo "Render deploy started."

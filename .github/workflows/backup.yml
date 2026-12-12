@@ -1,0 +1,86 @@
+# CivicBuddy backup & storage management: code and plan in BackUp/.
+name: CivicBuddy backup
+
+on:
+  schedule:
+    # Sunday 02:00 IST (= Saturday 20:30 UTC): full weekly backup.
+    - cron: "30 20 * * 6"
+    # Every 6 hours: storage check, only a FALLBACK now. GitHub often runs
+    # schedules hours late or skips them (worst at the top of the hour), so
+    # Supabase checks storage every 15 minutes and starts this workflow
+    # itself when needed (Dashboard/supabase/setup.sql, section 6).
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "weekly = full backup, check = storage check, thumbnails = make missing photo thumbnails, egress = email about monthly downloads, test-email = send a test alert email"
+        type: choice
+        options: [weekly, check, thumbnails, egress, test-email]
+        default: weekly
+      dry_run:
+        description: "Dry run (change nothing)"
+        type: boolean
+        default: false
+
+# Never two runs at the same time (a check could overlap the weekly run).
+concurrency:
+  group: civicbuddy-backup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: BackUp
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install tools
+        run: |
+          pip install --quiet -r requirements.txt
+          curl -fsSL https://rclone.org/install.sh | sudo bash > /dev/null
+          rclone version | head -1
+
+      - name: Google Drive login (rclone config from secret)
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: |
+          if [ -z "$RCLONE_CONF" ]; then
+            echo "::error::Missing secret RCLONE_CONF (contents of ~/.config/rclone/rclone.conf)."
+            exit 1
+          fi
+          mkdir -p ~/.config/rclone
+          printf '%s\n' "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
+          chmod 600 ~/.config/rclone/rclone.conf
+
+      - name: Run
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.BACKUP_SUPABASE_SERVICE_ROLE_KEY }}
+          RCLONE_REMOTE: unidrive
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          # Freeing space above 90%: off until the backup is proven.
+          # Turn on with repository variable FREE_SPACE = 1.
+          FREE_SPACE: ${{ vars.FREE_SPACE || '0' }}
+          # Alert emails through Resend (see BackUp/README.md).
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            mode="${{ inputs.mode }}"
+          elif [ "${{ github.event.schedule }}" = "30 20 * * 6" ]; then
+            mode=weekly
+          else
+            mode=check
+          fi
+          echo "Mode: $mode · free space: ${FREE_SPACE} · dry run: ${DRY_RUN}"
+          python backup.py "$mode"

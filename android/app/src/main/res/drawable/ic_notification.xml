@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status bar / notification icon: the CivicBuddy mascot (hard hat over a
+     smiling face). Android draws notification icons as a single-colour
+     silhouette, so this must stay white shapes on a transparent background;
+     eyes, smile and hat grooves are cut-outs. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Hat dome with two grooves either side of the centre ridge. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M4.3,9.6A7.7,7.7 0,0 1,19.7,9.6Z M10.15,2.6L10.95,2.35L10.95,8.8L10.15,8.8Z M13.05,2.35L13.85,2.6L13.85,8.8L13.05,8.8Z" />
+    <!-- Hat brim. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M2.2,10.4H21.8V11.6A1,1 0,0 1,20.8 12.6H3.2A1,1 0,0 1,2.2 11.6Z" />
+    <!-- Face with eyes and smile. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M6.4,13.4L17.6,13.4A6.4,6.4 0,1 1,6.4 13.4Z M8.7,16.4A1,1 0,1 0,10.7 16.4A1,1 0,1 0,8.7 16.4Z M13.3,16.4A1,1 0,1 0,15.3 16.4A1,1 0,1 0,13.3 16.4Z M8.9,18.6Q12,21.9 15.1,18.6Q12,20.4 8.9,18.6Z" />
+</vector>

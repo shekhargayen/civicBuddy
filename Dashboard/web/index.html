@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CivicBuddy Dashboard</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#256D3F">
+  <link rel="icon" href="../app-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+  <link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+  <!-- Sign in -->
+  <section class="gate" id="gate" hidden>
+    <div class="gate-card">
+      <img src="../app-icon.png" alt="" width="64" height="64">
+      <h1>CivicBuddy Dashboard</h1>
+      <p id="gate-text">Admins only. Sign in with your Google account.</p>
+      <button class="btn primary" id="sign-in" type="button">Sign in with Google</button>
+      <button class="btn ghost" id="gate-sign-out" type="button" hidden>Use another account</button>
+      <a class="btn ghost" href="../">⌂ Back to home page</a>
+    </div>
+  </section>
+
+  <div class="shell" id="shell" hidden>
+    <aside class="side">
+      <a class="logo" href="../">
+        <img src="../app-icon.png" alt="" width="34" height="34"><span>CivicBuddy</span>
+      </a>
+      <nav>
+        <a href="#overview" data-tab="overview" class="active"><span>◎</span>Overview</a>
+        <a href="#releases" data-tab="releases"><span>⬆</span>Releases</a>
+        <a href="#backups" data-tab="backups"><span>☁</span>Backup &amp; checks</a>
+        <a href="#surveys" data-tab="surveys"><span>▤</span>Surveys</a>
+        <a href="#map" data-tab="map"><span>⌖</span>Map</a>
+        <a href="#photos" data-tab="photos"><span>▦</span>Photos</a>
+        <a href="#users" data-tab="users"><span>☺</span>Users</a>
+        <a href="#workflows" data-tab="workflows"><span>⚙</span>Workflows</a>
+        <a href="#admins" data-tab="admins"><span>⚿</span>Access</a>
+      </nav>
+      <div class="me">
+        <img id="me-photo" alt="" width="32" height="32" hidden>
+        <div><b id="me-name"></b><small id="me-email"></small></div>
+        <button class="icon-btn" id="sign-out" type="button" title="Sign out">⎋</button>
+      </div>
+    </aside>
+
+    <main>
+      <header class="top">
+        <div>
+          <h1 id="page-title">Overview</h1>
+          <p class="muted" id="updated">Loading…</p>
+        </div>
+        <div class="top-actions">
+          <a class="btn ghost" href="../" title="CivicBuddy home page">⌂ Home</a>
+          <button class="icon-btn" id="theme" type="button" title="Light / dark">◐</button>
+          <button class="btn ghost" id="refresh" type="button">↻ Refresh</button>
+        </div>
+      </header>
+
+      <div class="card live-card" id="live-card" hidden>
+          <div class="card-head"><h2><i class="dot warn pulse"></i> Live jobs</h2><span class="pill warn" id="live-count"></span></div>
+          <div id="live-watch" class="runs"></div>
+          <div id="live-runs" class="runs"></div>
+          <p class="muted small">Updates by itself while a backup, storage check or release build runs.</p>
+        </div>
+
+      <!-- OVERVIEW -->
+      <section class="tab" id="tab-overview">
+        <div class="card health-cta">
+          <div><h2>System health check</h2>
+            <p class="muted small">Checks Supabase, storage, backups, every workflow, the app release and the website, starts a backup dry run, and builds a full report.</p></div>
+          <div class="btn-row" style="margin:0">
+            <button class="btn ghost" id="hc-view" type="button" hidden>View last report</button>
+            <button class="btn primary" id="hc-run" type="button">🩺 Run health check</button>
+          </div>
+        </div>
+        <div class="grid kpis" id="kpis"></div>
+        <div class="grid two">
+          <div class="card">
+            <div class="card-head"><h2>Supabase storage</h2><span class="pill" id="storage-pill"></span></div>
+            <div class="gauge-wrap">
+              <svg viewBox="0 0 120 120" class="gauge"><circle cx="60" cy="60" r="50" class="g-bg"/><circle cx="60" cy="60" r="50" class="g-fg" id="gauge-arc"/></svg>
+              <div class="gauge-text"><b id="gauge-pct">–</b><small id="gauge-mb"></small></div>
+            </div>
+            <div class="levels">
+              <span><i class="dot ok"></i>&lt; 80% normal</span>
+              <span><i class="dot warn"></i>80–90% warning</span>
+              <span><i class="dot bad"></i>&gt; 90% free space</span>
+            </div>
+            <div id="buckets" class="muted small"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Supabase egress (downloads)</h2><span class="pill" id="egress-pill"></span></div>
+            <div class="gauge-wrap">
+              <svg viewBox="0 0 120 120" class="gauge"><circle cx="60" cy="60" r="50" class="g-bg"/><circle cx="60" cy="60" r="50" class="g-fg" id="egress-arc"/></svg>
+              <div class="gauge-text"><b id="egress-pct">–</b><small id="egress-gb"></small></div>
+            </div>
+            <div class="levels">
+              <span><i class="dot ok"></i>&lt; 80% normal</span>
+              <span><i class="dot warn"></i>80–95% warning</span>
+              <span><i class="dot bad"></i>&ge; 95% low-data mode</span>
+            </div>
+            <div id="egress-detail" class="muted small"></div>
+            <div class="egress-fix"><button class="link" id="egress-fix" type="button" hidden
+              title="Enter the egress figure from Supabase's usage page">Correct with Supabase's figure</button></div>
+          </div>
+        </div>
+        <div class="grid two">
+          <div class="card">
+            <div class="card-head"><h2>Health</h2></div>
+            <ul class="health" id="health"></ul>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Latest release</h2><a class="link" href="#releases" data-tab="releases">All releases →</a></div>
+            <div id="latest-release"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Last backups</h2><a class="link" href="#backups" data-tab="backups">Details →</a></div>
+          <div id="recent-backups"></div>
+        </div>
+      </section>
+
+      <!-- RELEASES -->
+      <section class="tab" id="tab-releases" hidden>
+        <div class="card">
+          <div class="card-head"><h2>Release a new version</h2></div>
+          <div id="release-admin-only">
+          <form class="inline-form" id="release-form">
+            <label>New version <input id="release-version" placeholder="1.8.28" pattern="\d+\.\d+\.\d+" required></label>
+            <button class="btn primary" type="submit">Release</button>
+          </form>
+          <p class="muted small">Bumps the version on <code>main</code>; GitHub Actions then builds, signs and publishes the APK and sends the update notification. Pull <code>main</code> on your Mac afterwards.</p>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Build pipeline</h2><span class="muted small">GitHub Actions · Flutter workflow</span></div>
+          <div id="release-runs" class="runs"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Release history</h2><span class="muted small" id="cl-note"></span></div>
+          <p class="muted small cl-intro">Every update to CivicBuddy, sorted by the part it changed. Pick a part to see its updates and the changes (commits) in each.</p>
+          <div class="cl-parts" id="cl-parts" role="tablist" aria-label="Part of CivicBuddy"></div>
+          <p class="muted small" id="cl-about"></p>
+          <div id="release-list" class="timeline"></div>
+          <div class="more" id="cl-more-wrap" hidden><button class="btn" id="cl-more" type="button">Show older updates</button></div>
+        </div>
+      </section>
+
+      <!-- BACKUPS -->
+      <section class="tab" id="tab-backups" hidden>
+        <div class="grid two">
+          <div class="card">
+            <div class="card-head"><h2>Run now</h2></div>
+            <div class="choice-list">
+              <label class="choice"><input type="radio" name="backup-kind" value="weekly"><span><b>☁ Full backup</b><small>Backs up to Google Drive; frees space if storage is above 90%.</small></span></label>
+              <label class="choice"><input type="radio" name="backup-kind" value="check"><span><b>◔ Storage check</b><small>Checks storage; starts a full backup only above 90%.</small></span></label>
+              <label class="choice"><input type="radio" name="backup-kind" value="weekly:dry"><span><b>◌ Dry run</b><small>Shows what a full backup would do; changes nothing.</small></span></label>
+            </div>
+            <button class="btn primary" id="backup-start" type="button">▶ Start</button>
+            <p class="muted small">Schedule: full backup every Sunday 02:00 IST · Supabase checks storage every 15 minutes and starts the backup itself above 90% (warning email above 80%); above 95% it starts the backup instantly, right after the upload that crossed it.</p>
+            <p class="small" id="watch-status"></p>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Free space automatically</h2>
+              <label class="switch"><input type="checkbox" id="free-space"><span></span></label></div>
+            <p class="muted small">Above 90% storage: after a verified backup, replace old photos (never the last 7 days) with ~50 KB previews until below 70%. Originals stay in Google Drive.</p>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Full export · original photos</h2></div>
+          <p class="muted small">All survey data and every photo at its original size, from the Google Drive backup, as one ZIP (built by GitHub in a few minutes into the private Drive folder CivicBuddy-Backup → exports; only the backup's Google account can open it; kept 7 days). Also on the website's Download data page for admins.</p>
+          <button class="btn primary" id="fx-start" type="button">Build full export</button>
+          <div id="fx-status"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Workflow runs</h2><span class="muted small">tap a run to see its steps</span></div>
+          <div id="backup-runs" class="runs"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Google Drive backups</h2><span class="muted small">reported by each run</span></div>
+          <div class="table-wrap"><table id="drive-table"></table></div>
+        </div>
+      </section>
+
+      <!-- SURVEYS -->
+      <section class="tab" id="tab-surveys" hidden>
+        <div class="card">
+          <div class="card-head"><h2>All surveys</h2><input class="search" id="survey-search" placeholder="Search ID, email, area…"></div>
+          <div class="table-wrap"><table id="survey-table"></table></div>
+        </div>
+      </section>
+
+      <!-- MAP -->
+      <section class="tab" id="tab-map" hidden>
+        <div class="card map-card">
+          <div class="card-head"><h2 id="map-title">Survey map</h2>
+            <div class="levels"><span><i class="dot ok"></i>Very clean</span><span><i class="dot warn"></i>Mildly dirty</span><span><i class="dot bad"></i>Very dirty</span><span><i class="dot idle"></i>Not rated</span></div></div>
+          <div id="map"></div>
+        </div>
+      </section>
+
+      <!-- PHOTOS -->
+      <section class="tab" id="tab-photos" hidden>
+        <div class="card">
+          <div class="card-head"><h2 id="photo-title">Photos</h2>
+            <div class="filters">
+              <select id="photo-survey"><option value="">All surveys</option></select>
+              <select id="photo-kind"><option value="">Photos + landmarks</option><option value="photo">Garbage photos</option><option value="landmark">Landmark photos</option></select>
+              <select id="photo-clean"><option value="">Any cleanliness</option><option>Very Clean</option><option>Mildly Dirty</option><option>Very Dirty</option><option value="none">Not tagged</option></select>
+            </div></div>
+          <div id="photo-grid" class="photo-grid"></div>
+          <div class="more"><button class="btn ghost" id="photo-more" hidden>Load more</button></div>
+        </div>
+      </section>
+
+      <!-- USERS -->
+      <section class="tab" id="tab-users" hidden>
+        <div class="card">
+          <div class="card-head"><h2>Users</h2></div>
+          <div class="table-wrap"><table id="user-table"></table></div>
+        </div>
+      </section>
+      <!-- WORKFLOWS -->
+      <section class="tab" id="tab-workflows" hidden>
+        <p class="muted small">Every GitHub Actions workflow of CivicBuddy. Jobs that depend on each other are connected; tap a job to see its steps, or open "Recent runs" to look at an older run.</p>
+        <div id="workflow-list"></div>
+      </section>
+      <!-- ADMINS -->
+      <section class="tab" id="tab-admins" hidden>
+        <div class="card">
+          <div class="card-head"><h2>Give dashboard access</h2></div>
+          <form class="inline-form" id="admin-form">
+            <label>Google email <input type="email" id="admin-email" placeholder="name@gmail.com" required></label>
+            <label>Role
+              <select id="admin-role">
+                <option value="viewer">Viewer: Map, Photos, Releases (read-only)</option>
+                <option value="admin">Admin: everything</option>
+              </select>
+            </label>
+            <button class="btn primary" type="submit">Add user</button>
+          </form>
+          <p class="muted small">They sign in at this page with that Google account. <b>Viewers</b> only see the map, photos and releases. <b>Admins</b> get full access (releases, backups, deleting surveys, blocking users, managing access); add only people you trust. Adding an existing email changes its role.</p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>People with access</h2></div>
+          <div class="table-wrap"><table id="admin-table"></table></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="lightbox" id="lightbox" hidden>
+    <button class="icon-btn lb-close" id="lb-close" type="button">✕</button>
+    <button class="icon-btn lb-nav" id="lb-prev" type="button">‹</button>
+    <figure><img id="lb-img" alt=""><figcaption id="lb-cap"></figcaption></figure>
+    <button class="icon-btn lb-nav" id="lb-next" type="button">›</button>
+  </div>
+
+  <dialog class="run-dialog" id="run-dialog">
+    <form method="dialog">
+      <h2 id="rd-title">Run workflow</h2>
+      <div id="rd-fields"></div>
+      <div class="rd-actions">
+        <button class="btn ghost" type="button" id="rd-cancel">Cancel</button>
+        <button class="btn primary" type="submit" id="rd-run">Run workflow</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="report-dialog" id="report-dialog">
+    <div class="rp-head">
+      <h2>CivicBuddy health report</h2>
+      <div class="rp-actions">
+        <button class="btn ghost" type="button" id="rp-download" disabled>⬇ Download</button>
+        <button class="icon-btn" type="button" id="rp-close" title="Close">✕</button>
+      </div>
+    </div>
+    <div id="report-body"></div>
+  </dialog>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>

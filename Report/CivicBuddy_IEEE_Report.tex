@@ -1,0 +1,403 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,shapes.geometric}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+
+\graphicspath{{figures/}}
+
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  columns=fullflexible,
+  breaklines=true,
+  frame=single,
+  framerule=0.3pt,
+  xleftmargin=2pt,
+  xrightmargin=2pt
+}
+
+\begin{document}
+
+\title{CivicBuddy: An Offline-First Mobile Field-Survey System for Mapping Urban Garbage Hotspots with Geotagged Evidence, Automated Backup and On-Device Image Classification Evaluation}
+
+\author{\IEEEauthorblockN{Shekhar Gayen}
+\IEEEauthorblockA{\textit{Department of Computer Science and Engineering} \\
+\textit{Jadavpur University}\\
+Kolkata, India \\
+shekharg.cse.pg@jadavpuruniversity.in}
+}
+
+\maketitle
+
+\begin{abstract}
+Municipal sanitation planning depends on reliable, location-specific evidence of where garbage accumulates, why it accumulates, and how residents perceive the problem. This report presents \emph{CivicBuddy}, an Android field-survey application and supporting cloud system for recording garbage hotspots as GPS-tagged survey points with photographs, bilingual (English/Bengali) surveyor questionnaires, per-photo garbage tags, landmark photographs and citizen interviews. The system is built with Flutter on the client and Supabase (PostgreSQL, authentication and object storage) on the server, and is designed to work offline: unfinished surveys are kept as drafts, finished surveys wait in an upload queue that synchronises automatically on Wi-Fi, and photo uploads are compressed, resumable and pausable. Accuracy-gated GPS capture (target $\le$10\,m) and a two-stage reverse-geocoding fallback improve location quality. Data access is protected by Google Sign-In and PostgreSQL row-level security; an interactive OpenStreetMap-based survey map and a web portal for exporting data and photos support analysis. Releases are built, signed and published automatically by GitHub Actions, with in-app updates and push notifications, and a scheduled job backs up the database and all photos to Google Drive and keeps cloud storage within the free 1\,GB tier. A pilot deployment in Kolkata produced 12 surveys with 95 points, 528 photographs and 12 citizen interviews. Ten lightweight convolutional classifiers trained for clean/dirty classification reached 87--95\% accuracy on their held-out test set but only 52--61\% on the field photographs, a domain-shift gap that motivates the per-photo tagging added to the application.
+\end{abstract}
+
+\begin{IEEEkeywords}
+mobile crowdsensing, field survey, solid waste management, offline-first, geotagging, row-level security, CI/CD, backup, domain shift, image classification
+\end{IEEEkeywords}
+
+%=====================================================================
+\section{Introduction}
+%=====================================================================
+Open garbage dumps, overflowing bins and littered streets are a persistent problem in dense Indian cities. Municipal bodies and researchers need fine-grained evidence---\emph{where} a hotspot is, \emph{what} kind of waste is present, whether a public dustbin exists, and how residents experience the problem---to plan collection routes, place bins and evaluate cleanliness campaigns such as the Swachh Bharat Mission~\cite{sbm}. Paper forms and generic form builders capture such evidence poorly: photographs are disconnected from locations, GPS readings are inaccurate or missing, and field connectivity is unreliable.
+
+CivicBuddy addresses this gap with a purpose-built survey workflow. A surveyor walks through a neighbourhood, adds a \emph{survey point} at each location of interest, captures up to ten photographs and up to three landmark photographs per point, answers a short bilingual questionnaire, tags each photograph, and records one or more citizen interviews. Surveys are uploaded to a shared backend where they can be explored on a map, downloaded for analysis and used as training and test data for image classifiers.
+
+The main contributions of the work are:
+\begin{itemize}
+\item an offline-first Android application for structured, geotagged garbage-hotspot surveys, with drafts, an automatic Wi-Fi upload queue and resumable, compressed photo upload;
+\item accuracy-gated GPS capture and a reverse-geocoding fallback that make location and area names reliable on inexpensive phones;
+\item per-photo and per-landmark tagging (garbage types, cleanliness, landmark name and type) that yields photo-level labels;
+\item a secure multi-user backend using PostgreSQL row-level security, a survey map, and a web data-export portal;
+\item fully automated release engineering (signed builds, in-app updates, push notifications) and an automated backup and storage-management pipeline that keeps the project within free-tier limits;
+\item a pilot field deployment and an evaluation of ten mobile CNN classifiers on real survey photographs, exposing a large domain-shift gap.
+\end{itemize}
+
+The remainder of this report is organised as follows. Section~\ref{sec:related} reviews related work; Section~\ref{sec:req} lists requirements; Section~\ref{sec:arch} describes the architecture; Sections~\ref{sec:app}--\ref{sec:backup} detail the application, backend, release engineering and backup; Section~\ref{sec:pilot} reports the pilot deployment; Section~\ref{sec:ml} evaluates the classifiers; Section~\ref{sec:disc} discusses limitations; and Section~\ref{sec:concl} concludes.
+
+%=====================================================================
+\section{Related Work}\label{sec:related}
+%=====================================================================
+\emph{Mobile data collection.} General-purpose tools such as Open Data Kit~\cite{odk} and KoboToolbox~\cite{kobo} popularised offline form-based data collection in resource-constrained settings. They are flexible but generic: photographs, GPS and answers are separate form fields, and domain concepts such as survey points, landmark photographs or per-photo garbage tags must be emulated. CivicBuddy trades generality for a workflow tailored to garbage surveys and for integrated map, export and backup services.
+
+\emph{Garbage detection from images.} SpotGarbage~\cite{spotgarbage} showed that a smartphone application can detect garbage in geotagged images with deep learning, and the TACO dataset~\cite{taco} provides annotated images of litter in context. Lightweight architectures such as MobileNetV2~\cite{mobilenetv2}, MobileNetV3~\cite{mobilenetv3}, MobileNetV4~\cite{mobilenetv4}, EfficientNet~\cite{efficientnet}, EfficientNetV2~\cite{efficientnetv2}, ShuffleNetV2~\cite{shufflenetv2}, MnasNet~\cite{mnasnet}, RegNet~\cite{regnet} and RepViT~\cite{repvit} make on-device inference feasible. A well-known risk is \emph{dataset shift}~\cite{datasetshift}: models trained on curated images often degrade on images from a new environment, which this work measures directly on field data.
+
+%=====================================================================
+\section{Requirements and Design Goals}\label{sec:req}
+%=====================================================================
+The requirements below were gathered from field use and refined over more than 35 releases.
+\begin{enumerate}
+\item \textbf{Field-ready capture:} GPS, time, multiple photos, questionnaire answers and interviews must be recorded per point with few taps, in English and Bengali.
+\item \textbf{No data loss:} work must survive leaving the screen, closing the app, killed processes and missing connectivity.
+\item \textbf{Location quality:} positions must be accurate to roughly 10\,m and carry a readable area name.
+\item \textbf{Multi-user and secure:} surveyors sign in with Google; access to other surveyors' data is controlled on the server.
+\item \textbf{Low cost:} the system must run on free tiers (Supabase 1\,GB storage, 5\,GB monthly egress).
+\item \textbf{Analysable output:} data must be explorable on a map and exportable as CSV/JSON with photographs.
+\item \textbf{Maintainable distribution:} users install APKs outside the Play Store, so updates must be automatic and safe.
+\end{enumerate}
+
+%=====================================================================
+\section{System Architecture}\label{sec:arch}
+%=====================================================================
+Fig.~\ref{fig:arch} shows the components. The Flutter client~\cite{flutter} talks to Supabase~\cite{supabase} for authentication (Google Sign-In with ID tokens), the \texttt{surveys} table and the private \texttt{survey-photos} storage bucket. GitHub hosts the source, the CI/CD workflows and the APK releases; Firebase Cloud Messaging~\cite{fcm} delivers update notifications; OpenStreetMap~\cite{osm} provides map tiles and reverse geocoding; a static website on Render offers downloads, a data-export portal and the privacy policy; and a scheduled backup job copies data to Google Drive via rclone~\cite{rclone}.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  node distance=4mm and 4mm,
+  box/.style={draw, rounded corners=2pt, align=center, font=\scriptsize,
+              minimum width=21mm, minimum height=7mm, fill=#1},
+  box/.default=white,
+  arr/.style={-{Latex[length=1.6mm]}, thin}
+]
+\node[box=green!12] (app) {CivicBuddy app\\(Flutter, Android)};
+\node[box=blue!10, right=10mm of app] (sb) {Supabase\\PostgreSQL + RLS\\Auth + Storage};
+\node[box=orange!12, below=of app] (osm) {OpenStreetMap\\tiles + Nominatim};
+\node[box=orange!12, below=of sb] (web) {Website (Render)\\download, data\\export, privacy};
+\node[box=gray!12, above=of app] (gh) {GitHub\\releases + Actions};
+\node[box=gray!12, above=of sb] (fcm) {Firebase Cloud\\Messaging};
+\node[box=yellow!15, below=of web] (drive) {Google Drive\\backup (rclone)};
+
+\draw[arr] (app) -- node[above, font=\tiny]{surveys, photos} (sb);
+\draw[arr] (app) -- (osm);
+\draw[arr] (web) -- (sb);
+\draw[arr] (gh) -- node[left, font=\tiny]{APK updates} (app);
+\draw[arr] (gh) -- node[above, font=\tiny]{push on release} (fcm);
+\draw[arr] (fcm) -- (app);
+\draw[arr] (sb) to[bend left=35] node[right, font=\tiny, align=left]{weekly +\\6-hourly} (drive);
+\end{tikzpicture}
+\caption{CivicBuddy system architecture.}
+\label{fig:arch}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Main technologies}
+\label{tab:tech}
+\scriptsize
+\begin{tabular}{@{}p{22mm}p{56mm}@{}}
+\toprule
+Layer & Technology \\
+\midrule
+Client & Flutter 3.47 / Dart 3.13; camera, geolocator, geocoding, connectivity\_plus, flutter\_image\_compress, flutter\_map + marker clustering \\
+Backend & Supabase: PostgreSQL with RLS, Auth (Google), Storage \\
+Messaging & Firebase Cloud Messaging (topic \texttt{app\_updates}) \\
+Maps/geocoding & OpenStreetMap tiles, Nominatim, Android Geocoder \\
+CI/CD & GitHub Actions, GitHub Releases, signed APKs \\
+Web & Static HTML/JS on Render, supabase-js, JSZip \\
+Backup & Python, rclone, Google Drive API (\texttt{drive.file}) \\
+ML & PyTorch~\cite{pytorch}, torchvision, timm~\cite{timm} on Apple M4 (MPS) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The codebase comprises about 10\,400 lines of Dart in 26 files, 2\,700 lines of web code, a 600-line backup script and two CI workflows (about 310 lines), developed in 111 commits between September and December 2026.
+
+%=====================================================================
+\section{Mobile Application}\label{sec:app}
+%=====================================================================
+\subsection{Survey Workflow and Data Model}
+A survey consists of points and citizen interviews. Each \emph{point} stores latitude, longitude, GPS accuracy, area name and capture time; up to ten garbage photographs, each with optional tags; up to three landmark photographs, each with a name, type, garbage types and cleanliness; and answers to five surveyor questions (visual cleanliness, type of waste, odour intensity, road blockage and dustbin status). Each \emph{citizen interview} records occupation, gender, age, location and answers to seven questions (e.g.\ source of garbage, sweeper regularity, municipal rating). All questions are bilingual. Submission is blocked until every point's questionnaire and at least one interview are complete. On submission, a survey is stored as one row whose \texttt{survey\_data} JSON column holds the full structure (Listing~\ref{lst:json}); photos are stored under \texttt{user/survey/point\_N/photo\_K.jpg} and \texttt{landmark\_K.jpg}.
+
+\begin{lstlisting}[caption={Simplified \texttt{survey\_data} of one point.},label={lst:json}]
+{"point_number": 1, "latitude": 22.4957, "longitude": 88.3707,
+ "accuracy_m": 8, "area": "Jadavpur",
+ "photos": [{"storage_path": ".../point_1/photo_1.jpg",
+   "photo_number": 1, "garbage_types": ["Plastic","Metal"],
+   "cleanliness": "Very Dirty"}],
+ "landmarks": [{"storage_path": ".../point_1/landmark_1.jpg",
+   "landmark_number": 1, "name": "8B bus stand",
+   "type": "Bus stop", "garbage_types": ["Paper"],
+   "cleanliness": "Mildly Dirty"}],
+ "surveyor_answers": {"Visual Cleanliness: ...": "Very Dirty", ...}}
+\end{lstlisting}
+
+\subsection{Location Accuracy and Area Names}
+The first prototype accepted the first position the platform returned, which was often a cached or network-based estimate tens of metres to kilometres away; Android's ``approximate location'' permission additionally offsets positions by up to about 2\,km. The current implementation (i) detects reduced accuracy and asks the user to grant precise location, and (ii) listens to the live GPS stream, discarding fixes older than the request, and accepts a fix as soon as its reported accuracy is $\le$10\,m, accepts $\le$25\,m after 8\,s, and otherwise returns the best fix after 25\,s. Live accuracy is shown while waiting and stored with each point. Area names are resolved by the phone's geocoder; because this service fails silently on some devices, the app falls back to OpenStreetMap Nominatim~\cite{osm}. Points recorded offline keep ``Unknown Area'', which can be refreshed later and is resolved automatically at upload.
+
+\subsection{Photographs, Tags and Landmarks}
+The camera screen supports zoom and flash control and captures at full resolution. After each capture a tag sheet opens: \emph{garbage type} (multi-select: Clean, Plastic, Paper, Glass, Metal, Organic/Food, Construction/Debris, E-waste, Cloth, Other; each colour-coded, with ``Clean'' mutually exclusive) and \emph{cleanliness} (Very Clean, Mildly Dirty, Very Dirty, Other). Tags are optional but tracked (``tagged 3/5'') and the user is reminded at submission. A separate landmark section captures up to three photographs of nearby reference objects (bus stop, market, school, etc.) with a name---optionally filled from the current location---and the same garbage and cleanliness tags. Per-photo tags give photo-level labels instead of one label per point, which matters for the classifier evaluation in Section~\ref{sec:ml}.
+
+\subsection{Offline-First Data Handling}
+Every change is written atomically (temporary file and rename) to a local draft that contains the survey JSON and copies of the photographs, so work survives app restarts; leaving a survey asks whether to keep it as a draft or delete it. At submission the app checks connectivity: without internet the survey is placed in an \emph{upload queue}; with internet the user chooses between uploading immediately (on Wi-Fi or mobile data) and queueing. Queued surveys are uploaded automatically whenever the phone joins Wi-Fi. Before uploading, all photographs are resized to 2\,048\,px and JPEG quality 85 so the exact total size is known; the upload then reports progress in megabytes and can be paused and resumed between photographs. Already-uploaded photographs are skipped on retry, and the survey row is written with an idempotent upsert on (\texttt{user\_id}, \texttt{survey\_id}).
+
+\subsection{Survey Map}
+All submitted surveys are displayed on an OpenStreetMap map (flutter\_map) as pulsing markers; citizen interviews use a square marker. Nearby markers are clustered, and markers can be coloured by surveyor (a fixed colour per account, numbered by first submission), by cleanliness (green/yellow/red hotspot view), or by survey. Filters select a period, a surveyor or a single survey. Tapping a marker opens a translucent ``glass'' bubble anchored to the point with its details and a swipeable gallery of all garbage and landmark photographs with their tags. Map data is served by a security-definer database function so that every signed-in user can view the map.
+
+\subsection{Updates and Notifications}
+Because the app is distributed as an APK, it checks GitHub for newer releases at start-up and installs updates in-app. When a release is published, the CI workflow sends a Firebase Cloud Messaging notification to all installations subscribed to the \texttt{app\_updates} topic.
+
+%=====================================================================
+\section{Backend, Security and Data Access}\label{sec:backend}
+%=====================================================================
+\subsection{Authentication and Row-Level Security}
+Users sign in with Google; the Android client obtains an ID token natively and exchanges it with Supabase Auth using a nonce. Authorisation is enforced in PostgreSQL with row-level security (RLS)~\cite{supabaserls}. Each user may insert, update and delete only their own surveys and photographs. A security-definer function \texttt{is\_surveyor()} returns true for accounts that have submitted at least one survey, and the policy ``Surveyors can read all surveys'' grants such accounts read access to every survey; the web export portal relies on this rule. A second security-definer function, \texttt{map\_surveys()}, exposes survey data for the in-app map to any authenticated user. Storage read access for the photo bucket is granted to authenticated users so that map galleries load.
+
+\subsection{Web Data-Export Portal}
+A static web page lets a signed-in surveyor select surveys and download a ZIP archive assembled in the browser (JSZip). The archive contains \texttt{surveys.csv}, \texttt{points.csv} (one column per surveyor question), \texttt{photos.csv} (per-photo tags), \texttt{landmarks.csv}, \texttt{citizen\_interviews.csv}, per-survey JSON and all photographs. CSV files carry a UTF-8 byte-order mark so that Bengali text opens correctly in spreadsheet software. Because question wording changed between app versions (e.g.\ leading spaces, added Bengali text), answers are matched by the question's short label (``Visual Cleanliness'') so that each question occupies one column. The page estimates the archive size from storage metadata and shows download progress in megabytes and percent.
+
+\subsection{Privacy}
+A public privacy policy describes the data collected (no citizen names are recorded), storage locations, third-party services, the limited \texttt{drive.file} scope of the backup tool and a contact channel. Secrets (service-role key, OAuth configuration, signing key) are kept in GitHub secrets or git-ignored files.
+
+%=====================================================================
+\section{Release Engineering}\label{sec:release}
+%=====================================================================
+Pushing a new version number to the main branch triggers a GitHub Actions~\cite{ghactions} workflow that analyses and tests the code, builds a release APK, signs it with the project key (the workflow verifies the key's SHA-256 fingerprint so that installed apps accept the update), derives a monotonically increasing Android \texttt{versionCode} ($10000\cdot\textit{major}+100\cdot\textit{minor}+\textit{patch}$), publishes a GitHub release with a stable download URL, and sends the update notification. Two incidents shaped the pipeline: a newer Flutter release deprecated a core import and failed static analysis, so the CI Flutter version is now pinned to the development version; and the repository was renamed, so update and download URLs were migrated while GitHub's redirects kept older clients working. In total, more than 35 versions were released, from v1.5.0 to v1.8.27.
+
+%=====================================================================
+\section{Backup and Storage Management}\label{sec:backup}
+%=====================================================================
+Photographs dominate storage: at about 1.2\,MB each, the pilot data occupied 650\,MB of the free 1\,GB storage quota (65\%) after 13 surveys. The Supabase free tier offers no downloadable backups. A scheduled job (Fig.~\ref{fig:backup}) therefore runs in GitHub Actions:
+\begin{itemize}
+\item \textbf{Weekly (Sunday 02:00 IST):} health check; export of all survey rows as JSON and CSV to a dated folder in Google Drive; incremental copy of new or changed photographs (compared by path and size); verification that every photograph exists in Drive with the same size and that every survey was exported; a log line and retention of 12 weekly plus monthly exports.
+\item \textbf{Every 6 hours:} a storage check. Below 80\% nothing happens; between 80\% and 90\% a warning is raised (at most once a day); above 90\% the full backup runs immediately and then frees space.
+\end{itemize}
+Freeing space replaces, oldest surveys first and never for surveys from the last 30 days, each full-size photograph whose original is verified in Drive by a $\approx$50\,KB preview with the same name, until usage falls below 70\%; previews are generated from the Drive copy so that no egress is spent. If usage remains above 90\%, an urgent failure is raised. Failures surface as e-mails from GitHub. Logs contain counts and sizes only, because the repository is public.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.78\textwidth]{backup_flowchart.png}
+\caption{Backup and storage-management flow.}
+\label{fig:backup}
+\end{figure*}
+
+The first full backup copied 534 photographs (641\,MB) and 13 surveys in 26 minutes using rclone's shared OAuth client; with a dedicated OAuth client the same backup took 8 minutes. Subsequent weekly runs copied no photographs when no new surveys had been submitted, and all 29 scheduled runs between 19 and 30 November 2026 completed successfully.
+
+%=====================================================================
+\section{Pilot Deployment and Survey Results}\label{sec:pilot}
+%=====================================================================
+Two surveyors conducted 12 surveys in south Kolkata between 29 October and 5 November 2026 (Table~\ref{tab:pilot}). Most points were in Jadavpur (64) and Garfa (17), followed by Santoshpur, Jodhpur Park and others. GPS accuracy was recorded for the 54 points captured after the accuracy feature was introduced: the median reported accuracy was 13\,m and the maximum 25\,m.
+
+\begin{table}[t]
+\centering
+\caption{Pilot dataset (29 Oct--5 Nov 2026)}
+\label{tab:pilot}
+\scriptsize
+\begin{tabular}{@{}lr@{}}
+\toprule
+Item & Value \\
+\midrule
+Surveys / surveyors & 12 / 2 \\
+Survey points & 95 \\
+Photographs (mostly 5--6 per point) & 528 \\
+Citizen interviews & 12 \\
+Survey duration (range) & 8--128 min \\
+Points with recorded GPS accuracy & 54 (median 13\,m, max 25\,m) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:findings} summarises the surveyor answers. The clearest finding is the absence of public dustbins at 82 of 95 points. Plastic was the most common waste type. Among the 12 interviewees, 10 reported that the spot becomes dirty daily, all 12 rated the municipality ``Average'', 11 supported CCTV and 11 were willing to join a community clean-up; complaints were said to be resolved ``sometimes'' (7) or ``never'' (4).
+
+\begin{table}[t]
+\centering
+\caption{Surveyor answers over 95 points}
+\label{tab:findings}
+\scriptsize
+\begin{tabular}{@{}llr@{}}
+\toprule
+Question & Answer & Points \\
+\midrule
+\multirow{3}{*}{Visual cleanliness} & Very Clean & 53 \\
+ & Mildly Dirty & 36 \\
+ & Very Dirty & 6 \\
+\midrule
+\multirow{4}{*}{Type of waste} & Plastic & 37 \\
+ & Clean & 30 \\
+ & Construction/Mixed & 18 \\
+ & Organic/Food & 10 \\
+\midrule
+\multirow{3}{*}{Dustbin status} & Not available & 82 \\
+ & Available and clean & 10 \\
+ & Overflowing/broken & 3 \\
+\midrule
+Odour & No smell / mild / unbearable & 85 / 6 / 4 \\
+Road blockage & Yes / no & 6 / 89 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%=====================================================================
+\section{Image Classification Evaluation}\label{sec:ml}
+%=====================================================================
+\subsection{Setup}
+Ten lightweight classifiers (Table~\ref{tab:ml}) were fine-tuned from ImageNet weights for binary clean/dirty classification on an image collection obtained from online sources (2\,226 training images: 1\,207 clean, 1\,019 dirty, split 80/20 for training and validation; 1\,200 test images, 600 per class). Training used $224\times224$ inputs, flips, rotations and colour jitter, AdamW (learning rate $10^{-4}$, weight decay $10^{-4}$), learning-rate reduction on plateau, up to 20 epochs with early stopping (patience 5), on an Apple M4 GPU. The trained weights were then evaluated, without retraining, on the 528 pilot photographs. Ground truth was the point's \emph{visual cleanliness} answer: ``Very Clean'' $\rightarrow$ clean (286 photos), ``Mildly Dirty'' or ``Very Dirty'' $\rightarrow$ dirty (242 photos).
+
+\subsection{Results}
+Table~\ref{tab:ml} and Fig.~\ref{fig:acc} compare held-out test accuracy with field accuracy. All models dropped from 87--95\% to 52--61\%. MNASNet was best on field photos (60.8\% per photo, 64.2\% per point by majority vote), and MobileNetV3-Large best on the original test set (95.0\%). Inference cost was about 20\,ms per image for every model on the M4 GPU.
+
+\begin{table}[t]
+\centering
+\caption{Accuracy on the original test set and on pilot photographs}
+\label{tab:ml}
+\scriptsize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & Test & \multicolumn{3}{c}{Pilot photographs} \\
+\cmidrule(l){3-5}
+Model & acc.\,\% & acc.\,\% & macro-F1 & point acc.\,\% \\
+\midrule
+MNASNet~\cite{mnasnet} & 91.92 & \textbf{60.80} & \textbf{0.602} & \textbf{64.21} \\
+MobileNetV3-Large~\cite{mobilenetv3} & \textbf{95.00} & 59.85 & 0.596 & 55.79 \\
+MobileNetV2~\cite{mobilenetv2} & 93.25 & 59.66 & 0.592 & 56.84 \\
+EfficientNet-B0~\cite{efficientnet} & 92.00 & 57.58 & 0.571 & 61.05 \\
+ShuffleNetV2~\cite{shufflenetv2} & 93.33 & 56.44 & 0.563 & 57.89 \\
+EfficientNetV2-B0~\cite{efficientnetv2} & 89.75 & 55.87 & 0.544 & 56.84 \\
+RegNetY-400MF~\cite{regnet} & 91.08 & 54.92 & 0.547 & 54.74 \\
+MobileNetV4-Conv-M~\cite{mobilenetv4} & 87.25 & 53.41 & 0.514 & 49.47 \\
+RepViT-M0.9~\cite{repvit} & 92.75 & 53.41 & 0.531 & 53.68 \\
+MobileNetV3-Small~\cite{mobilenetv3} & 91.08 & 51.70 & 0.497 & 49.47 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  xbar, width=0.95\columnwidth, height=7.2cm,
+  bar width=3pt, xmin=40, xmax=100,
+  xlabel={Accuracy (\%)}, xlabel style={font=\scriptsize},
+  symbolic y coords={V3-Small,RepViT,V4-Conv-M,RegNetY,EffV2-B0,ShuffleV2,Eff-B0,V2,V3-Large,MNASNet},
+  ytick=data, yticklabel style={font=\tiny}, xticklabel style={font=\tiny},
+  legend style={font=\tiny, at={(0.98,0.02)}, anchor=south east},
+  enlarge y limits=0.06
+]
+\addplot coordinates {(91.08,V3-Small) (92.75,RepViT) (87.25,V4-Conv-M) (91.08,RegNetY) (89.75,EffV2-B0) (93.33,ShuffleV2) (92.00,Eff-B0) (93.25,V2) (95.00,V3-Large) (91.92,MNASNet)};
+\addplot coordinates {(51.70,V3-Small) (53.41,RepViT) (53.41,V4-Conv-M) (54.92,RegNetY) (55.87,EffV2-B0) (56.44,ShuffleV2) (57.58,Eff-B0) (59.66,V2) (59.85,V3-Large) (60.80,MNASNet)};
+\legend{Original test set, Pilot photographs}
+\end{axis}
+\end{tikzpicture}
+\caption{Accuracy drop from the original test set to field photographs.}
+\label{fig:acc}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.82\textwidth]{survey_confusion.png}
+\caption{Per-photo confusion matrices on the 528 pilot photographs (Mildly Dirty counted as dirty).}
+\label{fig:cm}
+\end{figure*}
+
+\subsection{Analysis}
+The confusion matrices (Fig.~\ref{fig:cm}) show the dominant error: photographs of points rated ``Very Clean'' are classified as dirty (e.g.\ 150 of 286 for MobileNetV3-Large and 202 of 286 for MobileNetV3-Small), whereas ``Very Dirty'' photographs are recognised well (31--40 of 44 across models). Two causes are likely. First, \emph{domain shift}~\cite{datasetshift}: the field photographs are wide street scenes with roads, walls, shadows and clutter taken with phone cameras, unlike the curated training images, so ordinary streets resemble the ``dirty'' class. Second, \emph{label granularity}: the pilot labels are per point, so all 5--10 photographs of a point inherit one rating even when individual photographs show a clean or a dirty part of the scene. The per-photo cleanliness tags introduced in v1.8.25 address the second cause by providing photo-level labels; fine-tuning on survey photographs with a split by survey (to avoid leakage between photographs of the same spot) is the natural next step for the first.
+
+%=====================================================================
+\section{Discussion and Limitations}\label{sec:disc}
+%=====================================================================
+\emph{Sample size and bias.} The pilot is small (12 surveys, two surveyors, one area), and all 12 interviewees were male, mostly students aged 23--47; findings are indicative only. \emph{Labels.} Pilot photographs carry point-level labels; photo-level tags were introduced later and have not yet been collected at scale. \emph{Access trade-offs.} Making the map available to every signed-in account simplifies onboarding but exposes interview demographics (no names) and exact locations to any Google account; the export portal remains restricted to surveyors. \emph{Platform.} Only Android is supported, and distribution outside the Play Store relies on users allowing installation from the app. \emph{Free tiers.} Storage growth of roughly 50\,MB per survey requires the automated space management; previews reduce the resolution of old photographs in the cloud, although originals remain in Drive. \emph{Third-party services.} Reverse geocoding depends on the phone's geocoder and on Nominatim's usage policy, and the backup depends on a Google OAuth client and a public repository's scheduled workflows.
+
+%=====================================================================
+\section{Conclusion and Future Work}\label{sec:concl}
+%=====================================================================
+CivicBuddy demonstrates that a small team can build and operate a reliable, offline-first, geotagged survey system on free cloud tiers by combining a purpose-built mobile workflow, database-enforced security, automated release engineering and automated backup. The pilot produced a structured, map-ready dataset and exposed a large gap between benchmark and field performance of lightweight garbage classifiers. Future work includes collecting photo-level tags at scale and fine-tuning the classifiers on survey photographs, running the best model on the device to pre-fill cleanliness tags, adding live map updates and analytics dashboards, supporting iOS, and extending the questionnaire and pilot to more neighbourhoods and more diverse respondents.
+
+\section*{Acknowledgment}
+The author thanks the surveyors and residents of Jadavpur and neighbouring areas who participated in the pilot survey.
+
+%=====================================================================
+\begin{thebibliography}{99}
+
+\bibitem{sbm} Ministry of Housing and Urban Affairs, Government of India, ``Swachh Bharat Mission (Urban).'' [Online]. Available: \url{https://sbmurban.org}
+
+\bibitem{odk} C. Hartung, A. Lerer, Y. Anokwa, C. Tseng, W. Brunette, and G. Borriello, ``Open Data Kit: Tools to build information services for developing regions,'' in \textit{Proc. 4th ACM/IEEE Int. Conf. Information and Communication Technologies and Development (ICTD)}, 2010.
+
+\bibitem{kobo} KoboToolbox. [Online]. Available: \url{https://www.kobotoolbox.org}
+
+\bibitem{spotgarbage} G. Mittal, K. B. Yagnik, M. Garg, and N. C. Krishnan, ``SpotGarbage: Smartphone app to detect garbage using deep learning,'' in \textit{Proc. ACM Int. Joint Conf. Pervasive and Ubiquitous Computing (UbiComp)}, 2016.
+
+\bibitem{taco} P. F. Proen\c{c}a and P. Sim\~{o}es, ``TACO: Trash annotations in context for litter detection,'' arXiv:2003.06975, 2020.
+
+\bibitem{mobilenetv2} M. Sandler, A. Howard, M. Zhu, A. Zhmoginov, and L.-C. Chen, ``MobileNetV2: Inverted residuals and linear bottlenecks,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2018.
+
+\bibitem{mobilenetv3} A. Howard \textit{et al.}, ``Searching for MobileNetV3,'' in \textit{Proc. IEEE/CVF Int. Conf. Computer Vision (ICCV)}, 2019.
+
+\bibitem{mobilenetv4} D. Qin \textit{et al.}, ``MobileNetV4: Universal models for the mobile ecosystem,'' in \textit{Proc. European Conf. Computer Vision (ECCV)}, 2024.
+
+\bibitem{efficientnet} M. Tan and Q. V. Le, ``EfficientNet: Rethinking model scaling for convolutional neural networks,'' in \textit{Proc. Int. Conf. Machine Learning (ICML)}, 2019.
+
+\bibitem{efficientnetv2} M. Tan and Q. V. Le, ``EfficientNetV2: Smaller models and faster training,'' in \textit{Proc. Int. Conf. Machine Learning (ICML)}, 2021.
+
+\bibitem{shufflenetv2} N. Ma, X. Zhang, H.-T. Zheng, and J. Sun, ``ShuffleNet V2: Practical guidelines for efficient CNN architecture design,'' in \textit{Proc. European Conf. Computer Vision (ECCV)}, 2018.
+
+\bibitem{mnasnet} M. Tan \textit{et al.}, ``MnasNet: Platform-aware neural architecture search for mobile,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2019.
+
+\bibitem{regnet} I. Radosavovic, R. P. Kosaraju, R. Girshick, K. He, and P. Doll\'{a}r, ``Designing network design spaces,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2020.
+
+\bibitem{repvit} A. Wang, H. Chen, Z. Lin, J. Han, and G. Ding, ``RepViT: Revisiting mobile CNN from ViT perspective,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2024.
+
+\bibitem{datasetshift} J. Qui\~{n}onero-Candela, M. Sugiyama, A. Schwaighofer, and N. D. Lawrence, Eds., \textit{Dataset Shift in Machine Learning}. Cambridge, MA, USA: MIT Press, 2009.
+
+\bibitem{pytorch} A. Paszke \textit{et al.}, ``PyTorch: An imperative style, high-performance deep learning library,'' in \textit{Advances in Neural Information Processing Systems (NeurIPS)}, 2019.
+
+\bibitem{timm} R. Wightman, ``PyTorch image models,'' GitHub repository, 2019. [Online]. Available: \url{https://github.com/huggingface/pytorch-image-models}
+
+\bibitem{flutter} Google, ``Flutter documentation.'' [Online]. Available: \url{https://docs.flutter.dev}
+
+\bibitem{supabase} Supabase, ``Supabase documentation.'' [Online]. Available: \url{https://supabase.com/docs}
+
+\bibitem{supabaserls} Supabase, ``Row level security.'' [Online]. Available: \url{https://supabase.com/docs/guides/database/postgres/row-level-security}
+
+\bibitem{fcm} Google, ``Firebase Cloud Messaging.'' [Online]. Available: \url{https://firebase.google.com/docs/cloud-messaging}
+
+\bibitem{osm} OpenStreetMap contributors, ``OpenStreetMap'' and ``Nominatim usage policy.'' [Online]. Available: \url{https://www.openstreetmap.org}, \url{https://operations.osmfoundation.org/policies/nominatim/}
+
+\bibitem{rclone} N. Craig-Wood \textit{et al.}, ``rclone: Rsync for cloud storage.'' [Online]. Available: \url{https://rclone.org}
+
+\bibitem{ghactions} GitHub, ``GitHub Actions documentation.'' [Online]. Available: \url{https://docs.github.com/actions}
+
+\end{thebibliography}
+
+\end{document}
