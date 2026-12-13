@@ -558,6 +558,13 @@ class AppLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Always a square of [size], centred: a parent that stretches its child
+    // (e.g. AlertDialog's icon slot) would otherwise widen the logo and crop
+    // it to a strip. The 1.0 factors keep it from growing anywhere else.
+    return Center(widthFactor: 1, heightFactor: 1, child: _logo());
+  }
+
+  Widget _logo() {
     return Container(
       width: size,
       height: size,

@@ -23,6 +23,7 @@ import 'package:my_app/services/update_service.dart';
 import 'package:my_app/presentation/previous_surveys_screen.dart';
 import 'package:my_app/presentation/profile_screen.dart';
 import 'package:my_app/presentation/start_survey_screen.dart';
+import 'package:my_app/presentation/widgets/ui_kit.dart';
 import 'package:my_app/theme/app_theme.dart';
 
 const _sizes = <String, Size>{
@@ -344,5 +345,25 @@ void main() {
     expect(PreviousSurveysScreen.debugLoads, loads + 2);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('logo stays square in the update download dialog', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      const Scaffold(
+        body: Center(
+          child: AlertDialog(
+            icon: AppLogo(size: 56),
+            title: Text('Downloading Update'),
+          ),
+        ),
+      ),
+      const Size(393, 852),
+      1.0,
+    );
+    // AlertDialog stretches its icon to the full width; the logo must not.
+    expect(tester.getSize(find.byType(Image)), const Size(56, 56));
   });
 }
