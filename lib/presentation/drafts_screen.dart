@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
 import '../services/draft_service.dart';
+import '../services/trash_service.dart';
+import '../theme/app_theme.dart';
 import 'start_survey_screen.dart';
+import 'widgets/ui_kit.dart';
 
 /// Unfinished surveys saved on this phone: continue or delete them.
 class DraftsScreen extends StatefulWidget {
@@ -28,15 +31,6 @@ class _DraftsScreenState extends State<DraftsScreen> {
     });
   }
 
-  String _dateText(Object? value) {
-    final date = DateTime.tryParse(value?.toString() ?? '')?.toLocal();
-    if (date == null) return '—';
-
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${two(date.day)}/${two(date.month)}/${date.year}  '
-        '${two(date.hour)}:${two(date.minute)}';
-  }
-
   ({int points, int photos, int interviews}) _counts(
     Map<String, dynamic> draft,
   ) {
@@ -56,57 +50,60 @@ class _DraftsScreenState extends State<DraftsScreen> {
   String _plural(int count, String word) =>
       '$count $word${count == 1 ? '' : 's'}';
 
+  /// Opens [draft] in the survey screen (an empty map starts a new one).
   Future<void> _continue(Map<String, dynamic> draft) async {
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => StartSurveyScreen(draft: draft)),
+      MaterialPageRoute(
+        builder: (_) => StartSurveyScreen(draft: draft.isEmpty ? null : draft),
+      ),
     );
     if (mounted) _reload();
   }
 
-  Future<void> _delete(Map<String, dynamic> draft) async {
+  /// Asks, then deletes. Returns whether it was deleted.
+  Future<bool> _delete(Map<String, dynamic> draft) async {
     final id = draft['survey_id']?.toString() ?? 'this draft';
     final counts = _counts(draft);
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        icon: Icon(
-          Icons.delete_forever_outlined,
-          color: Theme.of(ctx).colorScheme.error,
-        ),
-        title: const Text('Delete draft?'),
-        content: Text(
-          '$id\n\nThis deletes its ${_plural(counts.points, 'point')}, '
+    final confirmed = await confirmAction(
+      context,
+      icon: Icons.delete_outline_rounded,
+      title: 'Move draft to Trash?',
+      message:
+          '$id\n\nIts ${_plural(counts.points, 'point')}, '
           '${_plural(counts.photos, 'photo')} and '
-          '${_plural(counts.interviews, 'interview')} from this phone. '
-          'It was never submitted, so it cannot be recovered.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
-              foregroundColor: Theme.of(ctx).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+          '${_plural(counts.interviews, 'interview')} go to the Trash. '
+          'You can restore it from Home › Trash for '
+          '${TrashService.keepFor.inDays} days.',
+      confirmLabel: 'Move to Trash',
+      destructive: true,
     );
 
-    if (confirmed != true) return;
+    if (!confirmed) return false;
 
-    await DraftService.delete(draft['survey_id'].toString());
+    final surveyId = draft['survey_id'].toString();
+    await TrashService.addLocal(surveyId, queued: false);
 
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('Deleted draft $id.')));
+    if (!mounted) return true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Moved draft $id to Trash.'),
+        // With an action, a SnackBar stays until tapped unless
+        // persist is false: Undo disappears by itself after 5 s.
+        duration: const Duration(seconds: 5),
+        persist: false,
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            await TrashService.undo(TrashKind.draft, surveyId);
+            if (mounted) _reload();
+          },
+        ),
+      ),
+    );
     _reload();
+    return true;
   }
 
   @override
@@ -118,98 +115,184 @@ class _DraftsScreenState extends State<DraftsScreen> {
       body: FutureBuilder<List<Map<String, dynamic>>>(
         future: _draftsFuture,
         builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
+          final Widget child;
+          if (snapshot.connectionState == ConnectionState.waiting &&
+              !snapshot.hasData) {
+            child = const Center(
+              key: ValueKey('loading'),
+              child: CircularProgressIndicator(),
+            );
+          } else if ((snapshot.data ?? const []).isEmpty) {
+            child = EmptyState(
+              key: const ValueKey('empty'),
+              icon: Icons.edit_note_rounded,
+              title: 'No drafts',
+              message:
+                  'Surveys you leave before submitting are saved here '
+                  'automatically.',
+              actionLabel: 'Start a survey',
+              actionIcon: Icons.add_location_alt_rounded,
+              onAction: () => _continue(const {}),
+            );
+          } else {
+            final drafts = snapshot.data!;
+            child = ListView.separated(
+              key: const ValueKey('list'),
+              physics: const BouncingScrollPhysics(),
+              padding: responsivePadding(context),
+              itemCount: drafts.length + 1,
+              separatorBuilder: (_, _) => const SizedBox(height: 12),
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  return Text(
+                    'Unfinished surveys are kept on this phone until you '
+                    'submit or delete them. Swipe left to delete.',
+                    style: TextStyle(color: colors.onSurfaceVariant),
+                  );
+                }
+                final draft = drafts[index - 1];
+                return FadeSlideIn(
+                  index: index,
+                  child: Dismissible(
+                    key: ValueKey(draft['survey_id']),
+                    direction: DismissDirection.endToStart,
+                    confirmDismiss: (_) => _delete(draft),
+                    background: Container(
+                      alignment: Alignment.centerRight,
+                      padding: const EdgeInsets.only(right: 24),
+                      decoration: BoxDecoration(
+                        color: colors.errorContainer,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Icon(
+                        Icons.delete_outline_rounded,
+                        color: colors.error,
+                      ),
+                    ),
+                    child: _DraftCard(
+                      draft: draft,
+                      counts: _counts(draft),
+                      edited: friendlyDate(draft['updated_at']),
+                      onContinue: () => _continue(draft),
+                      onDelete: () => _delete(draft),
+                    ),
+                  ),
+                );
+              },
+            );
           }
+          return AnimatedSwitcher(duration: AppTheme.medium, child: child);
+        },
+      ),
+    );
+  }
+}
 
-          final drafts = snapshot.data ?? const [];
+class _DraftCard extends StatelessWidget {
+  const _DraftCard({
+    required this.draft,
+    required this.counts,
+    required this.edited,
+    required this.onContinue,
+    required this.onDelete,
+  });
 
-          if (drafts.isEmpty) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(28),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+  final Map<String, dynamic> draft;
+  final ({int points, int photos, int interviews}) counts;
+  final String edited;
+  final VoidCallback onContinue;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onContinue,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 8, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const IconBadge(Icons.edit_note_rounded),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          draft['survey_id']?.toString() ?? 'Draft',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                          ),
+                        ),
+                        Text(
+                          'Edited $edited',
+                          style: TextStyle(
+                            color: colors.onSurfaceVariant,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Delete draft',
+                    color: colors.error,
+                    onPressed: onDelete,
+                    icon: const Icon(Icons.delete_outline_rounded),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Row(
                   children: [
-                    Icon(
-                      Icons.edit_note_outlined,
-                      size: 56,
-                      color: colors.primary,
+                    Expanded(
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          StatusPill(
+                            plural(counts.points, 'point'),
+                            color: colors.primary,
+                            icon: Icons.location_on_outlined,
+                          ),
+                          StatusPill(
+                            plural(counts.photos, 'photo'),
+                            color: colors.primary,
+                            icon: Icons.photo_outlined,
+                          ),
+                          StatusPill(
+                            plural(counts.interviews, 'interview'),
+                            color: colors.primary,
+                            icon: Icons.record_voice_over_outlined,
+                          ),
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'No drafts',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Surveys you leave before submitting are saved here '
-                      'automatically.',
-                      textAlign: TextAlign.center,
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                      ),
+                      onPressed: onContinue,
+                      child: const Text('Continue'),
                     ),
                   ],
                 ),
               ),
-            );
-          }
-
-          return ListView.separated(
-            padding: const EdgeInsets.all(16),
-            itemCount: drafts.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 10),
-            itemBuilder: (context, index) {
-              final draft = drafts[index];
-              final counts = _counts(draft);
-
-              return Card(
-                elevation: 0,
-                color: colors.surface,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  side: BorderSide(color: colors.outlineVariant),
-                ),
-                child: ListTile(
-                  contentPadding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-                  leading: CircleAvatar(
-                    backgroundColor: colors.primaryContainer,
-                    child: Icon(
-                      Icons.edit_note,
-                      color: colors.onPrimaryContainer,
-                    ),
-                  ),
-                  title: Text(
-                    draft['survey_id']?.toString() ?? 'Draft',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  subtitle: Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text(
-                      'Edited ${_dateText(draft['updated_at'])}\n'
-                      '${counts.points} pt · ${counts.photos} photo'
-                      '${counts.photos == 1 ? '' : 's'} · '
-                      '${counts.interviews} interview'
-                      '${counts.interviews == 1 ? '' : 's'}',
-                    ),
-                  ),
-                  isThreeLine: true,
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: 'Delete draft',
-                        color: colors.error,
-                        onPressed: () => _delete(draft),
-                        icon: const Icon(Icons.delete_outline),
-                      ),
-                      const Icon(Icons.chevron_right),
-                    ],
-                  ),
-                  onTap: () => _continue(draft),
-                ),
-              );
-            },
-          );
-        },
+            ],
+          ),
+        ),
       ),
     );
   }

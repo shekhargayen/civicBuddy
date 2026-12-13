@@ -6,7 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart' show Geolocator;
 
 class CameraScreen extends StatefulWidget {
-  const CameraScreen({super.key});
+  const CameraScreen({super.key, this.label});
+
+  /// Shown at the top, e.g. "Point 2 · photo 3/10".
+  final String? label;
 
   @override
   State<CameraScreen> createState() => _CameraScreenState();
@@ -394,6 +397,45 @@ class _CameraScreenState extends State<CameraScreen>
               : _cameraBlockedView(),
         ),
 
+        // Soft shade at the bottom so the controls stay readable, and a
+        // framing guide for consistent photos.
+        if (controller != null && controller!.value.isInitialized) ...[
+          const Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 230,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.transparent, Color(0xB3000000)],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 28,
+            right: 28,
+            top: 80,
+            bottom: 210,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(28),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.35),
+                    width: 1.5,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+
         Positioned(
           top: 10,
           left: 10,
@@ -406,14 +448,26 @@ class _CameraScreenState extends State<CameraScreen>
                   Navigator.pop(context);
                 },
               ),
-              const Expanded(
+              Expanded(
                 child: Center(
-                  child: Text(
-                    'Capture Garbage',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.5),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      widget.label ?? 'Capture garbage',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),
@@ -464,19 +518,23 @@ class _CameraScreenState extends State<CameraScreen>
             child: Center(
               child: GestureDetector(
                 onTap: captureImage,
-                child: Container(
-                  width: 82,
-                  height: 82,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 5),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(7),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: isTakingPicture ? Colors.grey : Colors.white,
-                        shape: BoxShape.circle,
+                child: AnimatedScale(
+                  scale: isTakingPicture ? 0.88 : 1,
+                  duration: const Duration(milliseconds: 120),
+                  child: Container(
+                    width: 82,
+                    height: 82,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 5),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(7),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: isTakingPicture ? Colors.grey : Colors.white,
+                          shape: BoxShape.circle,
+                        ),
                       ),
                     ),
                   ),
@@ -643,23 +701,24 @@ class _CameraScreenState extends State<CameraScreen>
                   label: const Text('Retake'),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.white,
-                    side: const BorderSide(color: Colors.white),
-                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    backgroundColor: Colors.black.withValues(alpha: 0.35),
+                    side: const BorderSide(color: Colors.white70),
+                    minimumSize: const Size(0, 54),
                   ),
                 ),
               ),
 
-              const SizedBox(width: 15),
+              const SizedBox(width: 12),
 
               Expanded(
-                child: ElevatedButton.icon(
+                child: FilledButton.icon(
                   onPressed: useImage,
-                  icon: const Icon(Icons.check),
-                  label: const Text('Use Photo'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green,
+                  icon: const Icon(Icons.check_rounded),
+                  label: const Text('Use photo'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF2E8A50),
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    minimumSize: const Size(0, 54),
                   ),
                 ),
               ),

@@ -1,14 +1,19 @@
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'photo_cache.dart';
+import 'trash_service.dart';
 
 class SurveyService {
   static final SupabaseClient _client = Supabase.instance.client;
   static const String photoBucket = 'survey-photos';
+
+  /// Bumped when the signed-in user's surveys change in the database (a
+  /// survey submitted or restored), so My surveys and Home reload.
+  static final ValueNotifier<int> changes = ValueNotifier(0);
 
   // Full-resolution camera photos are several MB; ~2048 px at quality 85 is
   // about 0.5-1 MB and still sharp. Saves mobile data on submit.
@@ -125,6 +130,7 @@ class SurveyService {
       'ended_at': endedAt.toUtc().toIso8601String(),
       'survey_data': surveyData,
     }, onConflict: 'user_id,survey_id');
+    changes.value++;
   }
 
   static Future<List<Map<String, dynamic>>> getPreviousSurveys() async {
@@ -183,41 +189,72 @@ class SurveyService {
     ];
   }
 
-  /// Permanently deletes a survey and its photos.
-  ///
-  /// The row is deleted first: if Supabase refuses (no DELETE policy), it
-  /// throws and nothing is removed. Photos are removed afterwards; a failure
-  /// there only leaves unused files in storage.
-  static Future<void> deleteSurvey(Map<String, dynamic> survey) async {
+  /// Moves an uploaded survey to the Trash: the row is deleted from the
+  /// database, but kept on the phone and its photos stay in storage until
+  /// the trash is emptied, so [restoreSurvey] can bring it back.
+  static Future<void> trashSurvey(Map<String, dynamic> survey) async {
     final user = _client.auth.currentUser;
     if (user == null) {
       throw Exception('You must be signed in to delete surveys.');
     }
+    await deleteSurveyRow(survey);
+    await TrashService.addUploaded(user.id, survey);
+  }
 
-    // Row-level security silently skips rows it does not allow, so ask for
-    // the deleted rows back to know whether anything was deleted.
+  /// Uploads a survey from the Trash again (same survey id and data).
+  static Future<void> restoreSurvey(Map<String, dynamic> survey) async {
+    final user = _client.auth.currentUser;
+    if (user == null) {
+      throw Exception('You must be signed in to restore surveys.');
+    }
+    await _client.from('surveys').upsert({
+      'user_id': user.id,
+      'survey_id': survey['survey_id'],
+      'status': survey['status'] ?? 'completed',
+      'started_at': survey['started_at'],
+      'ended_at': survey['ended_at'],
+      if (survey['created_at'] != null) 'created_at': survey['created_at'],
+      'survey_data': survey['survey_data'],
+    }, onConflict: 'user_id,survey_id');
+    changes.value++;
+  }
+
+  /// Removes the photos of a survey whose row is already deleted. Throws
+  /// when storage cannot be reached, so the trash can try again later.
+  static Future<void> deletePhotosOf(Map<String, dynamic> survey) async {
+    final paths = photoPathsOf(survey);
+    if (paths.isEmpty) return;
+    await _client.storage.from(photoBucket).remove([
+      ...paths,
+      ...paths.map(PhotoCache.thumbPathOf),
+    ]);
+  }
+
+  /// Deletes only the database row of the signed-in user's survey.
+  static Future<void> deleteSurveyRow(Map<String, dynamic> survey) async {
+    final user = _client.auth.currentUser;
+    if (user == null) {
+      throw Exception('You must be signed in to delete surveys.');
+    }
     final deleted = await _client
         .from('surveys')
         .delete()
         .eq('id', survey['id'])
         .eq('user_id', user.id)
         .select('id');
-
     if (deleted.isEmpty) {
       throw Exception(
         'This survey could not be deleted. Deleting surveys is not enabled '
         'in the database yet.',
       );
     }
+  }
 
-    final paths = photoPathsOf(survey);
-    if (paths.isEmpty) return;
-
+  /// Permanently deletes a survey and its photos (no Trash).
+  static Future<void> deleteSurvey(Map<String, dynamic> survey) async {
+    await deleteSurveyRow(survey);
     try {
-      await _client.storage.from(photoBucket).remove([
-        ...paths,
-        ...paths.map(PhotoCache.thumbPathOf),
-      ]);
+      await deletePhotosOf(survey);
     } catch (_) {
       // The survey is already gone; leftover files are only wasted storage.
     }

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../services/photo_tags.dart';
+import '../theme/app_theme.dart';
 
 /// Bottom sheet to tag one photo: garbage types (several) and cleanliness
 /// (one). Returns the new tags, or null when skipped / closed. Landmarks
@@ -111,16 +112,16 @@ class _PhotoTagSheetState extends State<_PhotoTagSheet> {
               Row(
                 children: [
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(16),
                     child: Image.file(
                       File(widget.photoPath),
-                      width: 64,
-                      height: 64,
-                      cacheWidth: 192,
+                      width: 72,
+                      height: 72,
+                      cacheWidth: 216,
                       fit: BoxFit.cover,
                       errorBuilder: (_, _, _) => Container(
-                        width: 64,
-                        height: 64,
+                        width: 72,
+                        height: 72,
                         color: colors.surfaceContainerHighest,
                         child: const Icon(Icons.broken_image_outlined),
                       ),
@@ -128,11 +129,19 @@ class _PhotoTagSheetState extends State<_PhotoTagSheet> {
                   ),
                   const SizedBox(width: 14),
                   Expanded(
-                    child: Text(
-                      widget.title,
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(widget.title, style: theme.textTheme.titleLarge),
+                        if (!ro)
+                          Text(
+                            'Optional · Skip to tag it later',
+                            style: TextStyle(
+                              color: colors.onSurfaceVariant,
+                              fontSize: 13,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ],
@@ -298,12 +307,34 @@ class CleanlinessChips extends StatelessWidget {
       runSpacing: 4,
       children: [
         for (final c in PhotoTags.cleanlinessOptions)
-          ChoiceChip(
-            label: Text(c),
-            selected: selected == c,
-            onSelected: onChanged == null
-                ? null
-                : (on) => onChanged!(on ? c : null),
+          Builder(
+            builder: (context) {
+              // Same green / amber / red as the map and the dashboard.
+              final color = AppTheme.cleanliness(c);
+              final on = selected == c;
+              return ChoiceChip(
+                avatar: on
+                    ? null
+                    : CircleAvatar(radius: 6, backgroundColor: color),
+                label: Text(c),
+                selected: on,
+                showCheckmark: true,
+                checkmarkColor: Colors.white,
+                selectedColor: color,
+                side: BorderSide(
+                  color: on ? color : color.withValues(alpha: 0.45),
+                ),
+                labelStyle: on
+                    ? const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      )
+                    : null,
+                onSelected: onChanged == null
+                    ? null
+                    : (v) => onChanged!(v ? c : null),
+              );
+            },
           ),
       ],
     );

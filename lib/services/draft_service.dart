@@ -80,6 +80,33 @@ class DraftService {
     });
   }
 
+  /// Moves a draft's folder (draft.json and photos) to [target], e.g. into
+  /// the trash. Returns false when there is no such draft.
+  static Future<bool> moveOut(String surveyId, Directory target) {
+    return _serialized(() async {
+      final folder = await _folderFor(surveyId);
+      if (!await folder.exists()) return false;
+      if (await target.exists()) await target.delete(recursive: true);
+      await target.parent.create(recursive: true);
+      await folder.rename(target.path);
+      return true;
+    });
+  }
+
+  /// Puts a folder moved out with [moveOut] back. Photo paths inside the
+  /// draft point to this folder, so they are valid again. Fails if a draft
+  /// with the same id exists.
+  static Future<void> moveIn(String surveyId, Directory source) {
+    return _serialized(() async {
+      final folder = await _folderFor(surveyId);
+      if (await folder.exists()) {
+        throw Exception('A survey with this id is already on the phone.');
+      }
+      await folder.parent.create(recursive: true);
+      await source.rename(folder.path);
+    });
+  }
+
   /// The signed-in user's drafts, most recently edited first. With
   /// [queued], the finished surveys in the upload queue instead.
   static Future<List<Map<String, dynamic>>> list(

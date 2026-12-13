@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../services/location_service.dart';
+import 'widgets/ui_kit.dart';
 
 // Native "Turn on location?" dialog, implemented in MainActivity.kt.
 const MethodChannel _locationSettings = MethodChannel(
@@ -140,30 +141,16 @@ Future<void> _explainAndOpenSettings(
   required String message,
   required Future<bool> Function() openSettings,
 }) async {
-  final open = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      icon: Icon(
-        Icons.location_on_outlined,
-        size: 36,
-        color: Theme.of(ctx).colorScheme.primary,
-      ),
-      title: Text(title, textAlign: TextAlign.center),
-      content: Text(message),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx, false),
-          child: const Text('Not now'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(ctx, true),
-          child: const Text('Open settings'),
-        ),
-      ],
-    ),
+  final open = await confirmAction(
+    context,
+    icon: Icons.location_on_rounded,
+    title: title,
+    message: message,
+    confirmLabel: 'Open settings',
+    cancelLabel: 'Not now',
   );
 
-  if (open == true) await openSettings();
+  if (open) await openSettings();
 }
 
 /// Area name of where the phone is now (for landmark names), or null after

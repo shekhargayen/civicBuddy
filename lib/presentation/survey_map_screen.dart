@@ -7,6 +7,8 @@ import 'package:flutter_map_marker_cluster/flutter_map_marker_cluster.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'widgets/ui_kit.dart';
+
 import '../services/auth_service.dart';
 import '../services/landmark_tags.dart';
 import '../services/photo_cache.dart';
@@ -163,7 +165,11 @@ class _SurveyMapScreenState extends State<SurveyMapScreen>
   @override
   void initState() {
     super.initState();
-    _load();
+    // After the first frame, so opening the Map tab shows the spinner at
+    // once instead of waiting on the network check.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _load();
+    });
   }
 
   @override
@@ -182,7 +188,14 @@ class _SurveyMapScreenState extends State<SurveyMapScreen>
       _error = null;
     });
 
-    if (await UploadQueue.checkNetwork() == NetworkStatus.offline) {
+    NetworkStatus network;
+    try {
+      network = await UploadQueue.checkNetwork();
+    } catch (_) {
+      network = NetworkStatus.mobile; // Unknown: try loading anyway.
+    }
+    if (!mounted) return;
+    if (network == NetworkStatus.offline) {
       if (mounted) {
         setState(() {
           _loading = false;
@@ -789,12 +802,24 @@ class _SurveyMapScreenState extends State<SurveyMapScreen>
       return survey['survey_id']?.toString() ?? 'Survey';
     }
 
-    return Material(
-      color: colors.surface.withValues(alpha: 0.95),
-      elevation: 2,
+    // Floating, rounded bar over the map.
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      decoration: BoxDecoration(
+        color: colors.surface.withValues(alpha: 0.96),
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x22000000),
+            blurRadius: 16,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
         child: Row(
           children: [
             choice(
@@ -878,9 +903,11 @@ class _SurveyMapScreenState extends State<SurveyMapScreen>
     final surveyors = visible.map((i) => i.survey['user_id']).toSet().length;
 
     return Card(
-      elevation: 3,
+      elevation: 4,
+      shadowColor: Colors.black26,
       margin: EdgeInsets.zero,
-      color: colors.surface.withValues(alpha: 0.95),
+      color: colors.surface.withValues(alpha: 0.96),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
         child: Column(
@@ -941,27 +968,13 @@ class _SurveyMapScreenState extends State<SurveyMapScreen>
     required String title,
     required String text,
   }) {
-    final colors = Theme.of(context).colorScheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 56, color: colors.primary),
-            const SizedBox(height: 16),
-            Text(title, style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 8),
-            Text(text, textAlign: TextAlign.center),
-            const SizedBox(height: 20),
-            FilledButton.icon(
-              onPressed: _load,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Try again'),
-            ),
-          ],
-        ),
-      ),
+    return EmptyState(
+      icon: icon,
+      title: title,
+      message: text,
+      actionLabel: 'Try again',
+      actionIcon: Icons.refresh_rounded,
+      onAction: _load,
     );
   }
 
@@ -971,7 +984,7 @@ class _SurveyMapScreenState extends State<SurveyMapScreen>
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Survey Map'),
+        title: const Text('Survey map'),
         actions: [
           PopupMenuButton<_ColorBy>(
             tooltip: 'Color by',
@@ -1000,8 +1013,9 @@ class _SurveyMapScreenState extends State<SurveyMapScreen>
           IconButton(
             tooltip: 'Reload',
             onPressed: _loading ? null : _load,
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(Icons.refresh_rounded),
           ),
+          const SizedBox(width: 4),
         ],
       ),
       body: _loading
@@ -1132,12 +1146,17 @@ class _SurveyMapScreenState extends State<SurveyMapScreen>
           ],
         ),
         Positioned(top: 0, left: 0, right: 0, child: _filterBar(colors)),
-        Positioned(left: 12, bottom: 12, child: _legend(colors, visible)),
+        Positioned(
+          left: 12,
+          bottom: 12,
+          child: SafeArea(top: false, child: _legend(colors, visible)),
+        ),
         if (visible.isEmpty)
           Center(
             child: Card(
+              elevation: 3,
               child: Padding(
-                padding: const EdgeInsets.all(18),
+                padding: const EdgeInsets.all(20),
                 child: Text(
                   _items.isEmpty
                       ? 'No surveys with GPS points yet.'
