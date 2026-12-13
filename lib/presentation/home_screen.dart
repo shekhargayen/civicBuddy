@@ -183,12 +183,8 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
           ),
+          // Profile is in the bottom navigation; the top right is the bell.
           const NotificationBell(),
-          const SizedBox(width: 4),
-          GestureDetector(
-            onTap: () => _goToTab(MainShellState.profile),
-            child: UserAvatar(user: _user, radius: 22),
-          ),
         ],
       ),
       const SizedBox(height: 20),
