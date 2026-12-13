@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 
@@ -45,96 +46,7 @@ Future<void> checkForAppUpdate(
     // Like the old dialog: answer with Later or Update now.
     isDismissible: false,
     enableDrag: false,
-    builder: (sheetContext) {
-      final colorScheme = Theme.of(sheetContext).colorScheme;
-
-      return SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.85,
-            maxWidth: 640,
-          ),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const AppLogo(size: 56, shadow: true),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Update available',
-                            style: Theme.of(sheetContext).textTheme.titleLarge,
-                          ),
-                          const SizedBox(height: 4),
-                          Text.rich(
-                            TextSpan(
-                              style: TextStyle(
-                                color: colorScheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w600,
-                              ),
-                              children: [
-                                TextSpan(
-                                  text: 'v${updateInfo.currentVersion}  →  ',
-                                ),
-                                TextSpan(
-                                  text: 'v${updateInfo.latestVersion}',
-                                  style: TextStyle(
-                                    color: colorScheme.primary,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                ..._whatsNew(updateInfo, colorScheme),
-                const SizedBox(height: 20),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => Navigator.pop(sheetContext, false),
-                        child: const Text('Later'),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 2,
-                      child: FilledButton.icon(
-                        onPressed: () => Navigator.pop(sheetContext, true),
-                        icon: const Icon(Icons.download_rounded),
-                        label: const Text('Update now'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Center(
-                  child: Text(
-                    'Your surveys, drafts and login are kept.',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    },
+    builder: (_) => UpdateOfferSheet(info: updateInfo),
   );
 
   if (shouldUpdate == true && context.mounted) {
@@ -248,40 +160,9 @@ Future<void> _downloadAndInstallUpdate(
     builder: (dialogContext) {
       return PopScope(
         canPop: false,
-        child: AlertDialog(
-          icon: const AppLogo(size: 56),
-          title: const Text(
-            'Downloading Update',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontWeight: FontWeight.bold),
-          ),
-          content: ValueListenableBuilder<double>(
-            valueListenable: progress,
-            builder: (context, value, _) {
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Downloading v${updateInfo.latestVersion}...',
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 20),
-                  LinearProgressIndicator(
-                    value: value > 0 ? value : null,
-                    minHeight: 10,
-                    borderRadius: BorderRadius.circular(5),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    value > 0
-                        ? '${(value * 100).toStringAsFixed(0)}%'
-                        : 'Starting download...',
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                ],
-              );
-            },
-          ),
+        child: UpdateDownloadDialog(
+          version: updateInfo.latestVersion,
+          progress: progress,
         ),
       );
     },
@@ -324,6 +205,153 @@ Future<void> _downloadAndInstallUpdate(
           'Update failed: ${e.toString().replaceFirst('Exception: ', '')}',
         ),
         behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+}
+
+/// The "Update available" sheet: versions, what's new, Later / Update now
+/// (pops false / true).
+class UpdateOfferSheet extends StatelessWidget {
+  const UpdateOfferSheet({super.key, required this.info});
+
+  final UpdateInfo info;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+          maxWidth: 640,
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const AppLogo(size: 56, shadow: true),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Update available',
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        const SizedBox(height: 4),
+                        Text.rich(
+                          TextSpan(
+                            style: TextStyle(
+                              color: colorScheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            children: [
+                              TextSpan(text: 'v${info.currentVersion}  →  '),
+                              TextSpan(
+                                text: 'v${info.latestVersion}',
+                                style: TextStyle(
+                                  color: colorScheme.primary,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              ..._whatsNew(info, colorScheme),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('Later'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton.icon(
+                      onPressed: () => Navigator.pop(context, true),
+                      icon: const Icon(Icons.download_rounded),
+                      label: const Text('Update now'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Center(
+                child: Text(
+                  'Your surveys, drafts and login are kept.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Downloading Update" with the progress bar (0 = not started yet).
+class UpdateDownloadDialog extends StatelessWidget {
+  const UpdateDownloadDialog({
+    super.key,
+    required this.version,
+    required this.progress,
+  });
+
+  final String version;
+
+  final ValueListenable<double> progress;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      icon: const AppLogo(size: 56),
+      title: const Text(
+        'Downloading Update',
+        textAlign: TextAlign.center,
+        style: TextStyle(fontWeight: FontWeight.bold),
+      ),
+      content: ValueListenableBuilder<double>(
+        valueListenable: progress,
+        builder: (context, value, _) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Downloading v$version...', textAlign: TextAlign.center),
+              const SizedBox(height: 20),
+              LinearProgressIndicator(
+                value: value > 0 ? value : null,
+                minHeight: 10,
+                borderRadius: BorderRadius.circular(5),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                value > 0
+                    ? '${(value * 100).toStringAsFixed(0)}%'
+                    : 'Starting download...',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
