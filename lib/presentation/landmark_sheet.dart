@@ -124,16 +124,16 @@ class _LandmarkSheetState extends State<_LandmarkSheet> {
               Row(
                 children: [
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(16),
                     child: Image.file(
                       File(widget.photoPath),
-                      width: 64,
-                      height: 64,
-                      cacheWidth: 192,
+                      width: 72,
+                      height: 72,
+                      cacheWidth: 216,
                       fit: BoxFit.cover,
                       errorBuilder: (_, _, _) => Container(
-                        width: 64,
-                        height: 64,
+                        width: 72,
+                        height: 72,
                         color: colors.surfaceContainerHighest,
                         child: const Icon(Icons.broken_image_outlined),
                       ),
@@ -141,11 +141,19 @@ class _LandmarkSheetState extends State<_LandmarkSheet> {
                   ),
                   const SizedBox(width: 14),
                   Expanded(
-                    child: Text(
-                      widget.title,
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(widget.title, style: theme.textTheme.titleLarge),
+                        if (!ro)
+                          Text(
+                            'Optional · name, type and cleanliness',
+                            style: TextStyle(
+                              color: colors.onSurfaceVariant,
+                              fontSize: 13,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ],
@@ -159,7 +167,6 @@ class _LandmarkSheetState extends State<_LandmarkSheet> {
                 decoration: InputDecoration(
                   hintText: 'e.g. 8B bus stand',
                   prefixIcon: const Icon(Icons.place_outlined),
-                  border: const OutlineInputBorder(),
                   suffixIcon: ro
                       ? null
                       : _locating

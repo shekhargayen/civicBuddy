@@ -14,7 +14,10 @@ void main() {
     expect(back.type, 'Bus stop');
     expect(back.garbageTypes, ['Plastic', 'Paper']);
     expect(back.cleanliness, 'Mildly Dirty');
-    expect(back.summary, '8B bus stand · Bus stop · Mildly Dirty · Plastic, Paper');
+    expect(
+      back.summary,
+      '8B bus stand · Bus stop · Mildly Dirty · Plastic, Paper',
+    );
   });
 
   test('reads an uploaded landmark entry and tolerates missing tags', () {

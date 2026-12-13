@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../services/survey_uploader.dart';
+import '../services/trash_service.dart';
 import '../services/upload_queue.dart';
+import '../theme/app_theme.dart';
 import 'upload_progress_view.dart';
+import 'widgets/ui_kit.dart';
 
 /// Finished surveys waiting to be uploaded: select some to upload or
 /// delete, or delete one with its own button.
@@ -51,15 +54,6 @@ class _UploadQueueScreenState extends State<UploadQueueScreen> {
       entry['submission'] is Map
       ? Map<String, dynamic>.from(entry['submission'] as Map)
       : const {};
-
-  String _dateText(Object? value) {
-    final date = DateTime.tryParse(value?.toString() ?? '')?.toLocal();
-    if (date == null) return '—';
-
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${two(date.day)}/${two(date.month)}/${date.year}  '
-        '${two(date.hour)}:${two(date.minute)}';
-  }
 
   ({int points, int photos, int interviews}) _counts(
     Map<String, dynamic> entry,
@@ -146,43 +140,24 @@ class _UploadQueueScreenState extends State<UploadQueueScreen> {
   }
 
   Future<void> _delete(List<String> ids) async {
-    if (ids.isEmpty) return;
+    if (ids.isEmpty || _uploading) return;
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        icon: Icon(
-          Icons.delete_forever_outlined,
-          color: Theme.of(ctx).colorScheme.error,
-        ),
-        title: Text(
-          ids.length == 1
-              ? 'Delete queued survey?'
-              : 'Delete ${ids.length} queued surveys?',
-        ),
-        content: Text(
+    final confirmed = await confirmAction(
+      context,
+      icon: Icons.delete_outline_rounded,
+      title: ids.length == 1
+          ? 'Move queued survey to Trash?'
+          : 'Move ${ids.length} queued surveys to Trash?',
+      message:
           '${ids.length == 1 ? ids.first : _plural(ids.length, 'survey')}'
-          '\n\nThis deletes the survey data and photos from this phone. '
-          'They were never uploaded, so they cannot be recovered.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
-              foregroundColor: Theme.of(ctx).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+          '\n\nThe survey data and photos go to the Trash. You can '
+          'restore them from Home › Trash for '
+          '${TrashService.keepFor.inDays} days.',
+      confirmLabel: 'Move to Trash',
+      destructive: true,
     );
 
-    if (confirmed != true) return;
+    if (!confirmed || _uploading) return;
 
     await UploadQueue.delete(ids);
     if (!mounted) return;
@@ -191,8 +166,20 @@ class _UploadQueueScreenState extends State<UploadQueueScreen> {
       SnackBar(
         content: Text(
           ids.length == 1
-              ? 'Deleted ${ids.first}.'
-              : 'Deleted ${_plural(ids.length, 'survey')}.',
+              ? 'Moved ${ids.first} to Trash.'
+              : 'Moved ${_plural(ids.length, 'survey')} to Trash.',
+        ),
+        // With an action, a SnackBar stays until tapped unless
+        // persist is false: Undo disappears by itself after 5 s.
+        duration: const Duration(seconds: 5),
+        persist: false,
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            for (final id in ids) {
+              await TrashService.undo(TrashKind.queued, id);
+            }
+          },
         ),
       ),
     );
@@ -207,6 +194,55 @@ class _UploadQueueScreenState extends State<UploadQueueScreen> {
         queued.isNotEmpty &&
         _selected.length == queued.length;
 
+    final Widget body;
+    if (queued == null) {
+      body = const Center(
+        key: ValueKey('loading'),
+        child: CircularProgressIndicator(),
+      );
+    } else if (queued.isEmpty) {
+      body = const EmptyState(
+        key: ValueKey('empty'),
+        icon: Icons.cloud_done_outlined,
+        title: 'All uploaded',
+        message:
+            'Surveys finished without internet, or saved to the queue at '
+            'submit, wait here until you select and upload them.',
+      );
+    } else {
+      body = ValueListenableBuilder<SurveyUploader?>(
+        key: const ValueKey('list'),
+        valueListenable: UploadQueue.current,
+        builder: (context, current, _) => ListView.separated(
+          physics: const BouncingScrollPhysics(),
+          padding: responsivePadding(context),
+          itemCount: queued.length + 1,
+          separatorBuilder: (_, _) => const SizedBox(height: 12),
+          itemBuilder: (context, index) {
+            if (index == 0) return _StatusBanner(count: queued.length);
+
+            final entry = queued[index - 1];
+            final id = _idOf(entry);
+            return FadeSlideIn(
+              index: index,
+              child: _QueueCard(
+                id: id,
+                finished: friendlyDate(_submissionOf(entry)['ended_at']),
+                counts: _counts(entry),
+                selected: _selected.contains(id),
+                uploader: current?.surveyId == id ? current : null,
+                onToggle: () => _toggle(id),
+                // No deleting while surveys are uploading.
+                onDelete: (_uploading || current != null)
+                    ? null
+                    : () => _delete([id]),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Upload queue'),
@@ -214,178 +250,52 @@ class _UploadQueueScreenState extends State<UploadQueueScreen> {
           if (queued != null && queued.isNotEmpty)
             TextButton.icon(
               onPressed: _toggleAll,
-              icon: Icon(allSelected ? Icons.deselect : Icons.select_all),
+              icon: Icon(
+                allSelected ? Icons.deselect : Icons.select_all_rounded,
+              ),
               label: Text(allSelected ? 'Select none' : 'Select all'),
             ),
+          const SizedBox(width: 4),
         ],
       ),
-      body: queued == null
-          ? const Center(child: CircularProgressIndicator())
-          : queued.isEmpty
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(28),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.cloud_done_outlined,
-                      size: 56,
-                      color: colors.primary,
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Upload queue is empty',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Surveys finished without internet, or saved to the '
-                      'queue at submit, wait here and upload automatically '
-                      'on Wi-Fi.',
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-                ),
-              ),
-            )
-          : ValueListenableBuilder<SurveyUploader?>(
-              valueListenable: UploadQueue.current,
-              builder: (context, current, _) => ListView.separated(
-                padding: const EdgeInsets.all(16),
-                itemCount: queued.length + 1,
-                separatorBuilder: (_, _) => const SizedBox(height: 10),
-                itemBuilder: (context, index) {
-                  if (index == 0) {
-                    return Text(
-                      'Uploads automatically when the phone is on Wi-Fi. '
-                      'Select surveys to upload now or delete them.',
-                      style: TextStyle(color: colors.onSurfaceVariant),
-                    );
-                  }
-
-                  final entry = queued[index - 1];
-                  final id = _idOf(entry);
-                  final counts = _counts(entry);
-                  final uploadingThis = current?.surveyId == id;
-
-                  return Card(
-                    elevation: 0,
-                    color: _selected.contains(id)
-                        ? colors.primaryContainer.withValues(alpha: 0.5)
-                        : colors.surface,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      side: BorderSide(
-                        color: _selected.contains(id)
-                            ? colors.primary
-                            : colors.outlineVariant,
-                      ),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: uploadingThis ? null : () => _toggle(id),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
-                        child: Column(
-                          children: [
-                            Row(
-                              children: [
-                                Checkbox(
-                                  value: _selected.contains(id),
-                                  onChanged: uploadingThis
-                                      ? null
-                                      : (_) => _toggle(id),
-                                ),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        id,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        'Finished ${_dateText(_submissionOf(entry)['ended_at'])}\n'
-                                        '${counts.points} pt · '
-                                        '${_plural(counts.photos, 'photo')} · '
-                                        '${_plural(counts.interviews, 'interview')}',
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                if (uploadingThis)
-                                  const Padding(
-                                    padding: EdgeInsets.all(12),
-                                    child: SizedBox(
-                                      width: 22,
-                                      height: 22,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2.5,
-                                      ),
-                                    ),
-                                  )
-                                else
-                                  IconButton(
-                                    tooltip: 'Delete this survey',
-                                    color: colors.error,
-                                    onPressed: () => _delete([id]),
-                                    icon: const Icon(Icons.delete_outline),
-                                  ),
-                              ],
-                            ),
-                            if (uploadingThis)
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  12,
-                                  4,
-                                  12,
-                                  4,
-                                ),
-                                child: UploadProgressView(uploader: current!),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
+      body: AnimatedSwitcher(duration: AppTheme.medium, child: body),
       bottomNavigationBar: (queued == null || queued.isEmpty)
           ? null
-          : SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: Row(
+          : BottomActionBar(
+              children: [
+                Row(
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
                           foregroundColor: colors.error,
-                          minimumSize: const Size.fromHeight(50),
+                          side: BorderSide(
+                            color: colors.error.withValues(alpha: 0.5),
+                          ),
                         ),
-                        onPressed: _selected.isEmpty
+                        // No deleting while surveys are uploading.
+                        onPressed: (_selected.isEmpty || _uploading)
                             ? null
                             : () => _delete(_selected.toList()),
-                        icon: const Icon(Icons.delete_outline),
+                        icon: const Icon(Icons.delete_outline_rounded),
                         label: Text('Delete (${_selected.length})'),
                       ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(50),
-                        ),
                         onPressed: (_selected.isEmpty || _uploading)
                             ? null
                             : _uploadSelected,
-                        icon: const Icon(Icons.cloud_upload_outlined),
+                        icon: _uploading
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.cloud_upload_outlined),
                         label: Text(
                           _uploading
                               ? 'Uploading…'
@@ -395,8 +305,206 @@ class _UploadQueueScreenState extends State<UploadQueueScreen> {
                     ),
                   ],
                 ),
-              ),
+              ],
             ),
+    );
+  }
+}
+
+class _StatusBanner extends StatelessWidget {
+  const _StatusBanner({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colors.tertiaryContainer,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        children: [
+          IconBadge(
+            Icons.cloud_upload_outlined,
+            color: colors.onTertiaryContainer,
+            background: colors.tertiary.withValues(alpha: 0.18),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${plural(count, 'survey')} waiting',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: colors.onTertiaryContainer,
+                  ),
+                ),
+                Text(
+                  'Select surveys and tap Upload. They go up one by one, '
+                  'the oldest first.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: colors.onTertiaryContainer.withValues(alpha: 0.85),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QueueCard extends StatelessWidget {
+  const _QueueCard({
+    required this.id,
+    required this.finished,
+    required this.counts,
+    required this.selected,
+    required this.uploader,
+    required this.onToggle,
+    this.onDelete,
+  });
+
+  final String id;
+  final String finished;
+  final ({int points, int photos, int interviews}) counts;
+  final bool selected;
+  final SurveyUploader? uploader;
+  final VoidCallback onToggle;
+
+  /// Null (button greyed out) while uploading.
+  final VoidCallback? onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final uploading = uploader != null;
+
+    return AnimatedContainer(
+      duration: AppTheme.fast,
+      decoration: BoxDecoration(
+        color: selected
+            ? colors.primaryContainer.withValues(alpha: 0.55)
+            : colors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: selected ? colors.primary : colors.outlineVariant,
+          width: selected ? 1.6 : 1,
+        ),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: uploading ? null : onToggle,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(6, 10, 6, 12),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Checkbox(
+                      value: selected,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      onChanged: uploading ? null : (_) => onToggle(),
+                    ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            id,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          Text(
+                            'Finished $finished',
+                            style: TextStyle(
+                              color: colors.onSurfaceVariant,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (uploading)
+                      const Padding(
+                        padding: EdgeInsets.only(right: 8),
+                        child: StatusPill(
+                          'Uploading',
+                          color: AppTheme.info,
+                          icon: Icons.cloud_upload_outlined,
+                        ),
+                      )
+                    else
+                      IconButton(
+                        tooltip: onDelete == null
+                            ? 'Can’t delete while uploading'
+                            : 'Delete this survey',
+                        color: colors.error,
+                        onPressed: onDelete,
+                        icon: const Icon(Icons.delete_outline_rounded),
+                      ),
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        StatusPill(
+                          plural(counts.points, 'point'),
+                          color: colors.primary,
+                          icon: Icons.location_on_outlined,
+                        ),
+                        StatusPill(
+                          plural(counts.photos, 'photo'),
+                          color: colors.primary,
+                          icon: Icons.photo_outlined,
+                        ),
+                        StatusPill(
+                          plural(counts.interviews, 'interview'),
+                          color: colors.primary,
+                          icon: Icons.record_voice_over_outlined,
+                        ),
+                        if (!uploading)
+                          const StatusPill(
+                            'Queued',
+                            color: AppTheme.mild,
+                            icon: Icons.schedule_rounded,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                AnimatedSize(
+                  duration: AppTheme.medium,
+                  curve: AppTheme.curve,
+                  child: uploading
+                      ? Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                          child: UploadProgressView(uploader: uploader!),
+                        )
+                      : const SizedBox(width: double.infinity),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -13,6 +13,22 @@ class VersionChanges {
   const VersionChanges(this.version, this.changes);
 }
 
+/// The newest published release and its notes (for "What's new" and the
+/// Home notifications).
+class ReleaseNote {
+  final String version;
+  final List<String> changes;
+  final DateTime? publishedAt;
+  final String url;
+
+  const ReleaseNote({
+    required this.version,
+    required this.changes,
+    required this.publishedAt,
+    required this.url,
+  });
+}
+
 class UpdateInfo {
   final bool updateAvailable;
   final String currentVersion;
@@ -81,8 +97,22 @@ class UpdateService {
     }
   }
 
-  /// Preferred source: includes the release notes.
-  static Future<UpdateInfo?> _checkViaApi(String currentVersion) async {
+  // The release list, shared by the update check, "What's new" and the
+  // notifications for a few minutes, so opening them does not use up
+  // GitHub's 60-requests-per-hour limit.
+  static List<dynamic>? _releases;
+  static DateTime? _releasesFetchedAt;
+  static const Duration _releasesCacheTime = Duration(minutes: 10);
+
+  static Future<List<dynamic>?> _fetchReleases({bool fresh = false}) async {
+    final cached = _releases;
+    final fetchedAt = _releasesFetchedAt;
+    if (!fresh &&
+        cached != null &&
+        fetchedAt != null &&
+        DateTime.now().difference(fetchedAt) < _releasesCacheTime) {
+      return cached;
+    }
     try {
       final response = await http
           .get(
@@ -95,16 +125,62 @@ class UpdateService {
           .timeout(const Duration(seconds: 15));
 
       if (response.statusCode != 200) {
-        return null;
+        return cached;
       }
 
       final data = jsonDecode(response.body);
-
-      return data is List ? parseReleaseList(data, currentVersion) : null;
+      if (data is! List) return cached;
+      _releases = data;
+      _releasesFetchedAt = DateTime.now();
+      return data;
     } catch (e) {
-      return null;
+      return cached;
     }
   }
+
+  /// Preferred source: includes the release notes.
+  static Future<UpdateInfo?> _checkViaApi(String currentVersion) async {
+    final data = await _fetchReleases(fresh: true);
+    return data == null ? null : parseReleaseList(data, currentVersion);
+  }
+
+  /// The newest published release with its change lines, on any platform.
+  /// Null when GitHub cannot be reached.
+  static Future<ReleaseNote?> latestReleaseNote() async {
+    final data = await _fetchReleases();
+    return data == null ? null : parseLatestNote(data);
+  }
+
+  /// The highest-numbered published release in GitHub's release list.
+  static ReleaseNote? parseLatestNote(List<dynamic> data) {
+    final releases = data
+        .whereType<Map<String, dynamic>>()
+        .where((r) => r['draft'] != true && r['prerelease'] != true)
+        .where((r) => (r['tag_name']?.toString() ?? '').isNotEmpty)
+        .toList();
+    if (releases.isEmpty) return null;
+    releases.sort(
+      (a, b) => _compareVersions(
+        _cleanVersion(b['tag_name'].toString()),
+        _cleanVersion(a['tag_name'].toString()),
+      ),
+    );
+    final latest = releases.first;
+    final version = _cleanVersion(latest['tag_name'].toString());
+    return ReleaseNote(
+      version: version,
+      changes: changeLines(latest['body']?.toString() ?? ''),
+      publishedAt: DateTime.tryParse(latest['published_at']?.toString() ?? '')
+          ?.toLocal(),
+      url:
+          latest['html_url']?.toString() ??
+          'https://github.com/$_repositoryOwner/$_repositoryName/releases',
+    );
+  }
+
+  /// Whether [latest] is a higher version number than [current].
+  static bool isNewer(String latest, String current) =>
+      _isNewerVersion(_cleanVersion(latest), _cleanVersion(current));
 
   /// Reads GitHub's release list: the newest published release is the one
   /// to install (never the next one after the user's version: each APK is

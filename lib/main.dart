@@ -3,11 +3,12 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
-import 'presentation/home_screen.dart';
+import 'presentation/main_shell.dart';
 import 'presentation/login_screen.dart';
 import 'presentation/update_dialog.dart';
 import 'services/theme_service.dart';
 import 'services/update_notifier.dart';
+import 'theme/app_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,87 +44,25 @@ class CivicBuddyApp extends StatelessWidget {
           debugShowCheckedModeBanner: false,
           title: 'CivicBuddy',
           themeMode: themeMode,
-          theme: ThemeData(
-            useMaterial3: true,
-            brightness: Brightness.light,
-            colorScheme: const ColorScheme.light(
-              primary: Color(0xFF256D3F),
-              onPrimary: Colors.white,
-              primaryContainer: Color(0xFFE0F0E5),
-              onPrimaryContainer: Color(0xFF183C28),
-              secondary: Color(0xFF4CAF70),
-              onSecondary: Colors.white,
-              surface: Colors.white,
-              onSurface: Color(0xFF183C28),
-              surfaceContainerHighest: Color(0xFFEFF4F0),
-              error: Color(0xFFBA1A1A),
-              onError: Colors.white,
-            ),
-            scaffoldBackgroundColor: const Color(0xFFF5F8F5),
-            appBarTheme: const AppBarTheme(
-              backgroundColor: Colors.transparent,
-              foregroundColor: Color(0xFF183C28),
-              elevation: 0,
-            ),
-            cardTheme: CardThemeData(
-              color: Colors.white,
-              elevation: 0,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            ),
-            inputDecorationTheme: InputDecorationTheme(
-              filled: true,
-              fillColor: const Color(0xFFF0F5F1),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-            ),
-            filledButtonTheme: FilledButtonThemeData(
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(0, 52),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                textStyle: const TextStyle(fontWeight: FontWeight.w700),
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
+          // Light/dark switch cross-fades instead of jumping.
+          themeAnimationDuration: AppTheme.medium,
+          themeAnimationCurve: AppTheme.curve,
+          // Respect the phone's font size, but cap very large settings so
+          // layouts never break on small screens (Android and iPhone).
+          builder: (context, child) {
+            final media = MediaQuery.of(context);
+            return MediaQuery(
+              data: media.copyWith(
+                textScaler: media.textScaler.clamp(
+                  minScaleFactor: 0.9,
+                  maxScaleFactor: 1.3,
+                ),
               ),
-            ),
-          ),
-          darkTheme: ThemeData(
-            useMaterial3: true,
-            brightness: Brightness.dark,
-            colorScheme: const ColorScheme.dark(
-              primary: Color(0xFF65C98A),
-              onPrimary: Color(0xFF00391B),
-              primaryContainer: Color(0xFF1F4D32),
-              onPrimaryContainer: Color(0xFFB9F5C8),
-              secondary: Color(0xFF8ED5A5),
-              onSecondary: Color(0xFF00391B),
-              surface: Color(0xFF18221C),
-              onSurface: Color(0xFFF1F7F3),
-              surfaceContainerHighest: Color(0xFF26352C),
-              error: Color(0xFFFFB4AB),
-              onError: Color(0xFF690005),
-            ),
-            scaffoldBackgroundColor: const Color(0xFF0F1712),
-            appBarTheme: const AppBarTheme(
-              backgroundColor: Colors.transparent,
-              foregroundColor: Color(0xFFF1F7F3),
-              elevation: 0,
-            ),
-            cardTheme: const CardThemeData(
-              color: Color(0xFF18221C),
-              elevation: 0,
-            ),
-            inputDecorationTheme: InputDecorationTheme(
-              filled: true,
-              fillColor: const Color(0xFF26352C),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-            ),
-            filledButtonTheme: FilledButtonThemeData(
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(0, 52),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                textStyle: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ),
-          ),
+              child: child!,
+            );
+          },
           home: const AuthGate(),
         );
       },
@@ -164,11 +103,23 @@ class _AuthGateState extends State<AuthGate> {
             snapshot.data?.session ??
             Supabase.instance.client.auth.currentSession;
 
-        if (session != null) {
-          return const HomeScreen();
-        }
-
-        return const LoginScreen();
+        // Sign-in and sign-out cross-fade with a slight zoom instead of
+        // swapping instantly.
+        return AnimatedSwitcher(
+          duration: const Duration(milliseconds: 450),
+          switchInCurve: AppTheme.curve,
+          switchOutCurve: Curves.easeIn,
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.96, end: 1).animate(animation),
+              child: child,
+            ),
+          ),
+          child: session != null
+              ? const MainShell(key: ValueKey('home'))
+              : const LoginScreen(key: ValueKey('login')),
+        );
       },
     );
   }

@@ -243,7 +243,11 @@ class _SurveyPhotoImageState extends State<SurveyPhotoImage> {
 
   void _fallBackToNetwork() {
     if (!mounted) return;
-    setState(() => _source = _network());
+    final source = _network();
+    // Block body: setState rejects a callback that returns a Future.
+    setState(() {
+      _source = source;
+    });
   }
 
   @override

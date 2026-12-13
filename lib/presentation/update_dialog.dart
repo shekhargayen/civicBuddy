@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 
 import '../services/update_service.dart';
+import 'widgets/ui_kit.dart';
 
 /// Checks GitHub for a newer release and, if there is one, offers to
 /// download and install it.
@@ -37,63 +38,101 @@ Future<void> checkForAppUpdate(
     return;
   }
 
-  final shouldUpdate = await showDialog<bool>(
+  final shouldUpdate = await showModalBottomSheet<bool>(
     context: context,
-    barrierDismissible: false,
-    builder: (dialogContext) {
-      final colorScheme = Theme.of(dialogContext).colorScheme;
+    useRootNavigator: true,
+    isScrollControlled: true,
+    // Like the old dialog: answer with Later or Update now.
+    isDismissible: false,
+    enableDrag: false,
+    builder: (sheetContext) {
+      final colorScheme = Theme.of(sheetContext).colorScheme;
 
-      return AlertDialog(
-        icon: Icon(
-          Icons.system_update_outlined,
-          size: 42,
-          color: colorScheme.primary,
-        ),
-        title: const Text(
-          'New Update Available',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'A new version of CivicBuddy is available.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: colorScheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 16),
-              _VersionRow(
-                label: 'Current',
-                version: updateInfo.currentVersion,
-                background: colorScheme.primaryContainer,
-                labelColor: colorScheme.onPrimaryContainer,
-                versionColor: colorScheme.onPrimaryContainer,
-              ),
-              const SizedBox(height: 8),
-              _VersionRow(
-                label: 'New version',
-                version: updateInfo.latestVersion,
-                background: colorScheme.surfaceContainerHighest,
-                labelColor: colorScheme.onSurfaceVariant,
-                versionColor: colorScheme.primary,
-              ),
-              ..._whatsNew(updateInfo, colorScheme),
-            ],
+      return SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.85,
+            maxWidth: 640,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const AppLogo(size: 56, shadow: true),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Update available',
+                            style: Theme.of(sheetContext).textTheme.titleLarge,
+                          ),
+                          const SizedBox(height: 4),
+                          Text.rich(
+                            TextSpan(
+                              style: TextStyle(
+                                color: colorScheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              children: [
+                                TextSpan(
+                                  text: 'v${updateInfo.currentVersion}  →  ',
+                                ),
+                                TextSpan(
+                                  text: 'v${updateInfo.latestVersion}',
+                                  style: TextStyle(
+                                    color: colorScheme.primary,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                ..._whatsNew(updateInfo, colorScheme),
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(sheetContext, false),
+                        child: const Text('Later'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: FilledButton.icon(
+                        onPressed: () => Navigator.pop(sheetContext, true),
+                        icon: const Icon(Icons.download_rounded),
+                        label: const Text('Update now'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Center(
+                  child: Text(
+                    'Your surveys, drafts and login are kept.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Later'),
-          ),
-          FilledButton.icon(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            icon: const Icon(Icons.download_outlined),
-            label: const Text('Update Now'),
-          ),
-        ],
       );
     },
   );
@@ -141,7 +180,7 @@ List<Widget> _whatsNew(UpdateInfo info, ColorScheme colors) {
         );
 
   return [
-    const SizedBox(height: 16),
+    const SizedBox(height: 20),
     Align(
       alignment: Alignment.centerLeft,
       child: Text(
@@ -162,11 +201,19 @@ List<Widget> _whatsNew(UpdateInfo info, ColorScheme colors) {
           ),
         ),
       ),
-    const SizedBox(height: 6),
-    ConstrainedBox(
-      constraints: const BoxConstraints(maxHeight: 220),
-      child: SingleChildScrollView(
-        child: Align(alignment: Alignment.centerLeft, child: body),
+    const SizedBox(height: 8),
+    Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainer,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 220),
+        child: SingleChildScrollView(
+          child: Align(alignment: Alignment.centerLeft, child: body),
+        ),
       ),
     ),
   ];
@@ -202,7 +249,7 @@ Future<void> _downloadAndInstallUpdate(
       return PopScope(
         canPop: false,
         child: AlertDialog(
-          icon: const Icon(Icons.download_outlined, size: 40),
+          icon: const AppLogo(size: 56),
           title: const Text(
             'Downloading Update',
             textAlign: TextAlign.center,
@@ -219,7 +266,11 @@ Future<void> _downloadAndInstallUpdate(
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 20),
-                  LinearProgressIndicator(value: value > 0 ? value : null),
+                  LinearProgressIndicator(
+                    value: value > 0 ? value : null,
+                    minHeight: 10,
+                    borderRadius: BorderRadius.circular(5),
+                  ),
                   const SizedBox(height: 12),
                   Text(
                     value > 0
@@ -273,44 +324,6 @@ Future<void> _downloadAndInstallUpdate(
           'Update failed: ${e.toString().replaceFirst('Exception: ', '')}',
         ),
         behavior: SnackBarBehavior.floating,
-      ),
-    );
-  }
-}
-
-class _VersionRow extends StatelessWidget {
-  const _VersionRow({
-    required this.label,
-    required this.version,
-    required this.background,
-    required this.labelColor,
-    required this.versionColor,
-  });
-
-  final String label;
-  final String version;
-  final Color background;
-  final Color labelColor;
-  final Color versionColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label, style: TextStyle(color: labelColor)),
-          Text(
-            'v$version',
-            style: TextStyle(fontWeight: FontWeight.bold, color: versionColor),
-          ),
-        ],
       ),
     );
   }

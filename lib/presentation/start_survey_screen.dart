@@ -10,6 +10,7 @@ import '../services/landmark_tags.dart';
 import '../services/location_service.dart';
 import '../services/photo_tags.dart';
 import '../services/survey_uploader.dart';
+import '../services/trash_service.dart';
 import '../services/upload_queue.dart';
 
 import 'camera_screen.dart';
@@ -17,6 +18,8 @@ import 'landmark_sheet.dart';
 import 'location_prompt.dart';
 import 'photo_tag_sheet.dart';
 import 'upload_progress_view.dart';
+import 'widgets/ui_kit.dart';
+import '../theme/app_theme.dart';
 
 class StartSurveyScreen extends StatefulWidget {
   const StartSurveyScreen({super.key, this.draft});
@@ -598,8 +601,13 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
 
     final image = await Navigator.push<XFile>(
       context,
-
-      MaterialPageRoute(builder: (_) => const CameraScreen()),
+      MaterialPageRoute(
+        builder: (_) => CameraScreen(
+          label:
+              'Point ${point.number} · photo '
+              '${point.photos.length + 1}/$_maxPhotosPerPoint',
+        ),
+      ),
     );
 
     if (!mounted || image == null) return;
@@ -710,81 +718,133 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
   }
 
   /// "Landmark" section of a point card: up to 3 photos of nearby
-  /// landmarks, each with a name and type.
+  /// landmarks, each with a name and type. Tap one to edit it.
   Widget _landmarkSection(_SurveyPoint point, ColorScheme colors) {
     final count = point.landmarkPhotos.length;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Divider(height: 24),
-        Row(
-          children: [
-            Icon(Icons.place_outlined, size: 20, color: colors.primary),
-            const SizedBox(width: 6),
-            Expanded(
+    return Padding(
+      padding: const EdgeInsets.only(top: 14, right: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.place_outlined, size: 18, color: colors.primary),
+              const SizedBox(width: 6),
+              Text(
+                'Landmarks $count/$_maxLandmarkPhotos',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              Text(
+                '  ·  optional',
+                style: TextStyle(
+                  color: colors.onSurfaceVariant,
+                  fontSize: 12.5,
+                ),
+              ),
+            ],
+          ),
+          if (count == 0 && _surveyEnded)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
               child: Text(
-                'Landmark ($count/$_maxLandmarkPhotos)',
-                style: const TextStyle(fontWeight: FontWeight.w600),
+                'No landmark photos.',
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
               ),
             ),
-            if (!_surveyEnded)
-              OutlinedButton.icon(
-                onPressed: count >= _maxLandmarkPhotos
-                    ? null
-                    : () => _addLandmarkPhoto(point),
-                icon: const Icon(Icons.add_a_photo_outlined, size: 18),
-                label: const Text('Add Landmark'),
-              ),
-          ],
-        ),
-        if (count == 0)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              'Optional: photograph a nearby landmark (bus stop, shop, …).',
-              style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
-            ),
-          ),
-        for (final (i, photo) in point.landmarkPhotos.indexed)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => _editLandmark(point, i),
-              child: Row(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Image.file(
-                      File(photo.path),
-                      width: 56,
-                      height: 56,
-                      cacheWidth: 168,
-                      fit: BoxFit.cover,
+          const SizedBox(height: 8),
+          if (!_surveyEnded && count < _maxLandmarkPhotos)
+            Pressable(
+              onTap: () => _addLandmarkPhoto(point),
+              borderRadius: 14,
+              child: Ink(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: colors.outlineVariant, width: 1.4),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.add_a_photo_outlined,
+                      color: colors.primary,
+                      size: 20,
                     ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        count == 0
+                            ? 'Add landmark: photograph a nearby place (bus stop, shop, …)'
+                            : 'Add another landmark',
+                        style: TextStyle(
+                          color: colors.onSurfaceVariant,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          for (final (i, photo) in point.landmarkPhotos.indexed)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Pressable(
+                onTap: () => _editLandmark(point, i),
+                borderRadius: 14,
+                child: Ink(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainer,
+                    borderRadius: BorderRadius.circular(14),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      (point.landmarkTags[photo.path]?.isTagged ?? false)
-                          ? point.landmarkTags[photo.path]!.summary
-                          : 'Landmark ${i + 1}: tap to add name and type',
-                      style: (point.landmarkTags[photo.path]?.isTagged ?? false)
-                          ? null
-                          : TextStyle(color: colors.onSurfaceVariant),
-                    ),
+                  child: Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.file(
+                          File(photo.path),
+                          width: 52,
+                          height: 52,
+                          cacheWidth: 156,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => const SizedBox(
+                            width: 52,
+                            height: 52,
+                            child: Icon(Icons.broken_image_outlined),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          (point.landmarkTags[photo.path]?.isTagged ?? false)
+                              ? point.landmarkTags[photo.path]!.summary
+                              : 'Landmark ${i + 1}: tap to add name and type',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style:
+                              (point.landmarkTags[photo.path]?.isTagged ??
+                                  false)
+                              ? const TextStyle(fontWeight: FontWeight.w600)
+                              : TextStyle(color: colors.onSurfaceVariant),
+                        ),
+                      ),
+                      if (!_surveyEnded)
+                        IconButton(
+                          tooltip: 'Remove landmark photo',
+                          onPressed: () => _removeLandmarkPhoto(point, i),
+                          icon: const Icon(Icons.delete_outline_rounded),
+                        ),
+                    ],
                   ),
-                  if (!_surveyEnded)
-                    IconButton(
-                      tooltip: 'Remove landmark photo',
-                      onPressed: () => _removeLandmarkPhoto(point, i),
-                      icon: const Icon(Icons.delete_outline),
-                    ),
-                ],
+                ),
               ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -795,7 +855,13 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
 
     final image = await Navigator.push<XFile>(
       context,
-      MaterialPageRoute(builder: (_) => const CameraScreen()),
+      MaterialPageRoute(
+        builder: (_) => CameraScreen(
+          label:
+              'Point ${point.number} · landmark '
+              '${point.landmarkPhotos.length + 1}/$_maxLandmarkPhotos',
+        ),
+      ),
     );
     if (!mounted || image == null) return;
 
@@ -1106,9 +1172,9 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
             icon: const Icon(Icons.cloud_off_outlined),
             title: const Text('No internet connection'),
             content: const Text(
-              'The survey is saved in the Upload queue on this phone. It '
-              'uploads automatically when you are on Wi-Fi, or you can '
-              'upload it from Upload queue on the home screen.',
+              'The survey is saved in the Upload queue on this phone. '
+              'Upload it from Upload queue on the home screen when you are '
+              'online.',
             ),
             actions: [
               FilledButton(
@@ -1131,8 +1197,8 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
           '${_points.fold<int>(0, (sum, p) => sum + p.photos.length)} '
           'photo(s) and ${_interviews.length} citizen interview(s).\n\n'
           'You are on ${network == NetworkStatus.wifi ? 'Wi-Fi' : 'mobile data'}. '
-          'Submit now on this network, or save it to the Upload queue to '
-          'upload automatically on Wi-Fi?',
+          'Submit now on this network, or save it to the Upload queue and '
+          'upload it later?',
         ),
         actionsOverflowButtonSpacing: 4,
         actions: [
@@ -1246,7 +1312,8 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text(
-          'Saved to the Upload queue. It uploads automatically on Wi-Fi.',
+          'Saved to the Upload queue. Upload it from there when you are '
+          'ready.',
         ),
       ),
     );
@@ -1347,11 +1414,18 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
         ),
       );
     } else {
-      // Stop further draft saves, then remove the draft and its photos.
+      // Stop further draft saves, then move the draft and its photos to
+      // the Trash (restorable from Home).
       _surveyEnded = true;
-      await DraftService.delete(_surveyId);
+      final trashed = await TrashService.addLocal(_surveyId, queued: false);
       messenger.showSnackBar(
-        const SnackBar(content: Text('Survey cancelled and deleted.')),
+        SnackBar(
+          content: Text(
+            trashed
+                ? 'Survey cancelled and moved to Trash.'
+                : 'Survey cancelled.',
+          ),
+        ),
       );
     }
 
@@ -1384,598 +1458,199 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
     );
   }
 
+  // ------------------------------------------------------------
+  // Layout: three steps (Points → Interviews → Review)
+  // ------------------------------------------------------------
+
+  // 0 = Points, 1 = Interviews, 2 = Review.
+  int _step = 0;
+
+  // Direction of the last step change, for the slide animation.
+  bool _forward = true;
+
+  void _goToStep(int step) {
+    if (step == _step) return;
+    setState(() {
+      _forward = step > _step;
+      _step = step;
+    });
+  }
+
+  int get _photoTotal =>
+      _points.fold<int>(0, (sum, p) => sum + p.photos.length);
+
+  int get _untaggedTotal =>
+      _photoTotal - _points.fold<int>(0, (sum, p) => sum + p.taggedPhotoCount);
+
   Widget _buildSurvey(BuildContext context, ColorScheme colors) {
+    final short = _surveyId.length > 10
+        ? '…${_surveyId.substring(_surveyId.length - 6)}'
+        : _surveyId;
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Start Survey')),
-
-      body: SafeArea(
-        child: Column(
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Close',
+          icon: const Icon(Icons.close_rounded),
+          // Goes through PopScope, so unsaved work asks first.
+          onPressed: () => Navigator.maybePop(context),
+        ),
+        titleSpacing: 0,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(18),
-
-                    decoration: BoxDecoration(
-                      color: colors.primaryContainer,
-
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-
-                      children: [
-                        Icon(
-                          Icons.assignment_outlined,
-
-                          color: colors.primary,
-
-                          size: 32,
-                        ),
-
-                        const SizedBox(height: 10),
-
-                        Text(
-                          'Survey ID',
-
-                          style: TextStyle(color: colors.onPrimaryContainer),
-                        ),
-
-                        SelectableText(
-                          _surveyId,
-
-                          style: TextStyle(
-                            fontSize: 20,
-
-                            fontWeight: FontWeight.bold,
-
-                            color: colors.onPrimaryContainer,
-                          ),
-                        ),
-
-                        const SizedBox(height: 8),
-
-                        Text(
-                          'Started: ${_formatDateTime(_startedAt)}',
-
-                          style: TextStyle(color: colors.onPrimaryContainer),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 20),
-
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Survey Points (${_points.length})',
-
-                          style: const TextStyle(
-                            fontSize: 20,
-
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-
-                      if (!_surveyEnded)
-                        FilledButton.icon(
-                          onPressed: _isAddingPoint ? null : _addPoint,
-
-                          icon: _isAddingPoint
-                              ? const SizedBox(
-                                  width: 16,
-
-                                  height: 16,
-
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.add_location_alt_outlined),
-
-                          label: Text(
-                            !_isAddingPoint
-                                ? 'Add Point'
-                                : _locatingAccuracy == null
-                                ? 'Locating…'
-                                : 'GPS ±${_locatingAccuracy!.round()} m…',
-                          ),
-                        ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 6),
-
-                  Text(
-                    'Each point records GPS, timestamp, up to $_maxPhotosPerPoint photos, and a 5-question surveyor questionnaire.',
-
-                    style: TextStyle(color: colors.onSurfaceVariant),
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  if (_points.isEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(24),
-
-                      decoration: BoxDecoration(
-                        border: Border.all(color: colors.outlineVariant),
-
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-
-                      child: const Column(
-                        children: [
-                          Icon(Icons.add_location_alt_outlined, size: 40),
-
-                          SizedBox(height: 8),
-
-                          Text(
-                            'No points yet',
-
-                            style: TextStyle(fontWeight: FontWeight.bold),
-                          ),
-
-                          Text(
-                            'Tap Add Point to record your current GPS location.',
-
-                            textAlign: TextAlign.center,
-                          ),
-                        ],
-                      ),
-                    ),
-
-                  // Newest point first, so a just-added point appears at the top.
-                  ..._points.reversed.map(
-                    (point) => Card(
-                      margin: const EdgeInsets.only(bottom: 12),
-
-                      elevation: 0,
-
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-
-                        side: BorderSide(color: colors.outlineVariant),
-                      ),
-
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-
-                          children: [
-                            Row(
-                              children: [
-                                CircleAvatar(child: Text('${point.number}')),
-
-                                const SizedBox(width: 10),
-
-                                Expanded(
-                                  child: Text(
-                                    'Point ${point.number}',
-
-                                    style: const TextStyle(
-                                      fontSize: 18,
-
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
-
-                                if (!_surveyEnded)
-                                  IconButton(
-                                    onPressed: () => _removePoint(point),
-
-                                    icon: const Icon(Icons.delete_outline),
-                                  ),
-                              ],
-                            ),
-
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    'Area: ${point.area}',
-                                    style: point.area == unknownArea
-                                        ? TextStyle(color: colors.error)
-                                        : null,
-                                  ),
-                                ),
-
-                                if (!_surveyEnded)
-                                  _areaRefreshButton(
-                                    point,
-                                    point.area,
-                                    () => _refreshArea(
-                                      point,
-                                      latitude: point.latitude,
-                                      longitude: point.longitude,
-                                      apply: (area) => point.area = area,
-                                    ),
-                                  ),
-                              ],
-                            ),
-
-                            if (point.accuracy != null)
-                              Text(
-                                'GPS accuracy: ±${point.accuracy!.round()} m',
-                              ),
-
-                            Text(
-                              'Latitude: ${point.latitude.toStringAsFixed(6)}',
-                            ),
-
-                            Text(
-                              'Longitude: ${point.longitude.toStringAsFixed(6)}',
-                            ),
-
-                            Text(
-                              'Timestamp: ${_formatDateTime(point.capturedAt)}',
-                            ),
-
-                            const SizedBox(height: 8),
-
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    'Photos: ${point.photos.length}/$_maxPhotosPerPoint'
-                                    '${point.photos.isEmpty ? '' : ' · tagged ${point.taggedPhotoCount}/${point.photos.length}'}',
-                                  ),
-                                ),
-
-                                if (!_surveyEnded)
-                                  OutlinedButton.icon(
-                                    onPressed:
-                                        point.photos.length >=
-                                            _maxPhotosPerPoint
-                                        ? null
-                                        : () => _addPhoto(point),
-
-                                    icon: const Icon(Icons.camera_alt_outlined),
-
-                                    label: const Text('Add Photo'),
-                                  ),
-                              ],
-                            ),
-
-                            if (point.photos.isNotEmpty) ...[
-                              const SizedBox(height: 8),
-
-                              SizedBox(
-                                height: 82,
-
-                                child: ListView.separated(
-                                  scrollDirection: Axis.horizontal,
-
-                                  itemCount: point.photos.length,
-
-                                  separatorBuilder: (_, _) =>
-                                      const SizedBox(width: 8),
-
-                                  itemBuilder: (_, i) => Stack(
-                                    children: [
-                                      // Tap a photo to add or edit its tags.
-                                      GestureDetector(
-                                        onTap: () => _editPhotoTags(point, i),
-
-                                        child: ClipRRect(
-                                          borderRadius: BorderRadius.circular(
-                                            8,
-                                          ),
-
-                                          child: Image.file(
-                                            File(point.photos[i].path),
-
-                                            width: 82,
-
-                                            height: 82,
-
-                                            // Decode small: full-resolution
-                                            // photos would use lots of memory.
-                                            cacheWidth: 246,
-
-                                            fit: BoxFit.cover,
-                                          ),
-                                        ),
-                                      ),
-
-                                      Positioned(
-                                        left: 3,
-
-                                        bottom: 3,
-
-                                        child: IgnorePointer(
-                                          child: _TagBadge(
-                                            tagged:
-                                                point
-                                                    .photoTags[point
-                                                        .photos[i]
-                                                        .path]
-                                                    ?.isTagged ??
-                                                false,
-                                          ),
-                                        ),
-                                      ),
-
-                                      if (!_surveyEnded)
-                                        Positioned(
-                                          top: 2,
-
-                                          right: 2,
-
-                                          child: Material(
-                                            color: Colors.black54,
-
-                                            shape: const CircleBorder(),
-
-                                            child: InkWell(
-                                              customBorder:
-                                                  const CircleBorder(),
-
-                                              onTap: () =>
-                                                  _removePhoto(point, i),
-
-                                              child: const Padding(
-                                                padding: EdgeInsets.all(4),
-
-                                                child: Icon(
-                                                  Icons.close,
-
-                                                  size: 16,
-
-                                                  color: Colors.white,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-
-                            const SizedBox(height: 10),
-
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    'Surveyor answers: ${point.answers.length}/${_surveyorQuestions.length}',
-
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w600,
-
-                                      color:
-                                          point.answers.length ==
-                                              _surveyorQuestions.length
-                                          ? colors.primary
-                                          : colors.onSurface,
-                                    ),
-                                  ),
-                                ),
-
-                                OutlinedButton(
-                                  onPressed: _surveyEnded
-                                      ? null
-                                      : () => _showSurveyorQuestionnaire(point),
-
-                                  child: Text(
-                                    point.answers.length ==
-                                            _surveyorQuestions.length
-                                        ? 'Edit Answers'
-                                        : 'Questionnaire',
-                                  ),
-                                ),
-                              ],
-                            ),
-
-                            _landmarkSection(point, colors),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(height: 20),
-
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Interviews (${_interviews.length})',
-
-                          style: const TextStyle(
-                            fontSize: 20,
-
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-
-                      if (!_surveyEnded)
-                        FilledButton.icon(
-                          onPressed: () => _showCitizenInterview(),
-
-                          icon: const Icon(Icons.person_add_alt_1_outlined),
-
-                          label: const Text('Add Interview'),
-                        ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 6),
-
-                  Text(
-                    'Interview as many citizens as you like. Each records occupation, gender, age and ${_citizenQuestions.length} answers.',
-
-                    style: TextStyle(color: colors.onSurfaceVariant),
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  if (_interviews.isEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(24),
-
-                      decoration: BoxDecoration(
-                        border: Border.all(color: colors.outlineVariant),
-
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-
-                      child: const Column(
-                        children: [
-                          Icon(Icons.record_voice_over_outlined, size: 40),
-
-                          SizedBox(height: 8),
-
-                          Text(
-                            'No interviews yet',
-
-                            style: TextStyle(fontWeight: FontWeight.bold),
-                          ),
-
-                          Text(
-                            'Tap Add Interview to interview a citizen.',
-
-                            textAlign: TextAlign.center,
-                          ),
-                        ],
-                      ),
-                    ),
-
-                  // Newest interview first, like the survey points.
-                  for (var i = _interviews.length - 1; i >= 0; i--)
-                    Card(
-                      margin: const EdgeInsets.only(bottom: 12),
-
-                      elevation: 0,
-
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-
-                        side: BorderSide(color: colors.outlineVariant),
-                      ),
-
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
-
-                        leading: CircleAvatar(
-                          backgroundColor: colors.primaryContainer,
-
-                          child: Text('${i + 1}'),
-                        ),
-
-                        title: Text(
-                          'Interview ${i + 1}',
-
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-
-                        subtitle: Text(
-                          '${_interviews[i].occupation} · ${_interviews[i].gender} · Age\u00A0${_interviews[i].age}\n'
-                          '${_interviews[i].area}\n'
-                          'Answers: ${_interviews[i].answers.length}/${_citizenQuestions.length}',
-                        ),
-
-                        isThreeLine: true,
-
-                        trailing: _surveyEnded
-                            ? null
-                            : Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  _areaRefreshButton(
-                                    _interviews[i],
-                                    _interviews[i].area,
-                                    () {
-                                      final interview = _interviews[i];
-                                      _refreshArea(
-                                        interview,
-                                        latitude: interview.latitude,
-                                        longitude: interview.longitude,
-                                        apply: (area) {
-                                          final at = _interviews.indexOf(
-                                            interview,
-                                          );
-                                          if (at != -1) {
-                                            _interviews[at] = interview
-                                                .withArea(area);
-                                          }
-                                        },
-                                      );
-                                    },
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Remove interview',
-
-                                    onPressed: () => _removeInterview(i),
-
-                                    icon: const Icon(Icons.delete_outline),
-                                  ),
-                                ],
-                              ),
-
-                        onTap: _surveyEnded
-                            ? null
-                            : () => _showCitizenInterview(index: i),
-                      ),
-                    ),
-
-                  const SizedBox(height: 10),
-
-                  Text(
-                    'Note: the questions are starter examples. Confirm the exact questions and answer options with your supervisor.',
-
-                    style: TextStyle(
-                      fontSize: 12,
-
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
+            Text(widget.draft == null ? 'New survey' : 'Survey'),
+            Text(
+              '$short · started ${friendlyDate(_startedAt)}',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: colors.onSurfaceVariant,
               ),
             ),
-
-            // Upload progress while submitting.
-            if (_uploader case final uploader?)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: UploadProgressView(uploader: uploader),
+          ],
+        ),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(62),
+          child: ResponsiveCenter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              child: _StepBar(
+                step: _step,
+                labels: [
+                  'Points · ${_points.length}',
+                  'Interviews · ${_interviews.length}',
+                  'Review',
+                ],
+                done: [
+                  _points.isNotEmpty &&
+                      _points.every(
+                        (p) => p.answers.length == _surveyorQuestions.length,
+                      ),
+                  _interviews.isNotEmpty,
+                  _surveyEnded,
+                ],
+                onTap: _goToStep,
               ),
+            ),
+          ),
+        ),
+      ),
 
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      body: AnimatedSwitcher(
+        duration: AppTheme.medium,
+        switchInCurve: AppTheme.curve,
+        switchOutCurve: Curves.easeIn,
+        transitionBuilder: (child, animation) {
+          final incoming = child.key == ValueKey('step-$_step');
+          final dx = (incoming == _forward) ? 0.06 : -0.06;
+          return FadeTransition(
+            opacity: animation,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: Offset(dx, 0),
+                end: Offset.zero,
+              ).animate(animation),
+              child: child,
+            ),
+          );
+        },
+        child: KeyedSubtree(
+          key: ValueKey('step-$_step'),
+          child: switch (_step) {
+            0 => _pointsStep(colors),
+            1 => _interviewsStep(colors),
+            _ => _reviewStep(colors),
+          },
+        ),
+      ),
 
-              child: SizedBox(
+      floatingActionButton: _surveyEnded || _step == 2
+          ? null
+          : _step == 0
+          ? FloatingActionButton.extended(
+              key: const ValueKey('fab-point'),
+              heroTag: null,
+              onPressed: _isAddingPoint ? null : _addPoint,
+              icon: _isAddingPoint
+                  ? SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: colors.onPrimary,
+                      ),
+                    )
+                  : const Icon(Icons.add_location_alt_rounded),
+              label: Text(
+                !_isAddingPoint
+                    ? 'Add point'
+                    : _locatingAccuracy == null
+                    ? 'Locating…'
+                    : 'GPS ±${_locatingAccuracy!.round()} m…',
+              ),
+            )
+          : FloatingActionButton.extended(
+              key: const ValueKey('fab-interview'),
+              heroTag: null,
+              onPressed: () => _showCitizenInterview(),
+              icon: const Icon(Icons.person_add_alt_1_rounded),
+              label: const Text('Add interview'),
+            ),
+
+      bottomNavigationBar: _bottomBar(colors),
+    );
+  }
+
+  Widget _bottomBar(ColorScheme colors) {
+    if (_step < 2) {
+      return BottomActionBar(
+        children: [
+          ResponsiveCenter(
+            child: SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => _goToStep(_step + 1),
+                icon: const Icon(Icons.arrow_forward_rounded),
+                label: Text(_step == 0 ? 'Next: Interviews' : 'Next: Review'),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return BottomActionBar(
+      children: [
+        ResponsiveCenter(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Upload progress while submitting.
+              AnimatedSize(
+                duration: AppTheme.medium,
+                curve: AppTheme.curve,
+                child: _uploader == null
+                    ? const SizedBox(width: double.infinity)
+                    : Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: UploadProgressView(uploader: _uploader!),
+                      ),
+              ),
+              SizedBox(
                 width: double.infinity,
-
-                height: 50,
-
                 child: FilledButton.icon(
                   onPressed:
                       (_surveyEnded || _isSavingSurvey || _checkingNetwork)
                       ? null
                       : _endSurvey,
-
                   icon: Icon(
                     _queued
                         ? Icons.schedule_send_outlined
                         : _surveyEnded
-                        ? Icons.check_circle_outline
-                        : Icons.stop_circle_outlined,
+                        ? Icons.check_circle_rounded
+                        : Icons.task_alt_rounded,
                   ),
-
                   label: Text(
                     _queued
                         ? 'Saved to Upload Queue'
@@ -1989,9 +1664,962 @@ class _StartSurveyScreenState extends State<StartSurveyScreen> {
                   ),
                 ),
               ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------- points
+
+  Widget _pointsStep(ColorScheme colors) {
+    final cards = [
+      for (final point in _points.reversed) _pointCard(point, colors),
+    ];
+    return ListView(
+      physics: const BouncingScrollPhysics(),
+      padding: responsivePadding(context, bottom: 110),
+      children: [
+        _SurveyIdCard(id: _surveyId, started: _formatDateTime(_startedAt)),
+        const SizedBox(height: 14),
+        Text(
+          'Each point records GPS, time, up to $_maxPhotosPerPoint photos and '
+          'a ${_surveyorQuestions.length}-question surveyor questionnaire. '
+          'Saved as a draft automatically.',
+          style: TextStyle(color: colors.onSurfaceVariant, height: 1.4),
+        ),
+        const SizedBox(height: 14),
+        if (_points.isEmpty)
+          _EmptyStep(
+            icon: Icons.add_location_alt_outlined,
+            title: 'No points yet',
+            text: 'Tap Add point to record your current GPS location.',
+          ),
+        // Newest point first, so a just-added point appears at the top.
+        for (final (i, card) in cards.indexed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: FadeSlideIn(
+              key: ObjectKey(_points.reversed.elementAt(i)),
+              child: card,
+            ),
+          ),
+      ],
+    );
+  }
+
+  static String _areaText(String area) =>
+      area.trim().isEmpty ? unknownArea : area.trim();
+
+  static Color _areaColor(String area, ColorScheme colors) =>
+      _areaText(area) == unknownArea ? colors.error : colors.onSurfaceVariant;
+
+  Widget _pointCard(_SurveyPoint point, ColorScheme colors) {
+    final answered = point.answers.length;
+    final total = _surveyorQuestions.length;
+    final complete = answered == total;
+    final cleanliness = point.answers[0];
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 8, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Header: number, area, cleanliness, delete
+            Row(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: colors.primary,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Text(
+                    '${point.number}',
+                    style: TextStyle(
+                      color: colors.onPrimary,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 17,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Point ${point.number}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 16,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.location_on_outlined,
+                            size: 15,
+                            color: _areaColor(point.area, colors),
+                          ),
+                          const SizedBox(width: 3),
+                          Flexible(
+                            child: Text(
+                              'Area: ${_areaText(point.area)}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: _areaColor(point.area, colors),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                if (cleanliness != null)
+                  StatusPill(
+                    cleanliness,
+                    color: AppTheme.cleanliness(cleanliness),
+                  ),
+                if (!_surveyEnded) ...[
+                  _areaRefreshButton(
+                    point,
+                    point.area,
+                    () => _refreshArea(
+                      point,
+                      latitude: point.latitude,
+                      longitude: point.longitude,
+                      apply: (area) => point.area = area,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Remove point',
+                    onPressed: () => _removePoint(point),
+                    icon: const Icon(Icons.delete_outline_rounded),
+                  ),
+                ] else
+                  const SizedBox(width: 8),
+              ],
+            ),
+
+            // GPS details
+            Padding(
+              padding: const EdgeInsets.only(top: 10, right: 8),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  StatusPill(
+                    '${point.latitude.toStringAsFixed(6)}, '
+                    '${point.longitude.toStringAsFixed(6)}',
+                    color: colors.onSurfaceVariant,
+                    icon: Icons.my_location_rounded,
+                  ),
+                  if (point.accuracy != null)
+                    StatusPill(
+                      '±${point.accuracy!.round()} m',
+                      color: point.accuracy! <= 20
+                          ? AppTheme.clean
+                          : AppTheme.mild,
+                      icon: Icons.gps_fixed_rounded,
+                    ),
+                  StatusPill(
+                    _formatDateTime(point.capturedAt),
+                    color: colors.onSurfaceVariant,
+                    icon: Icons.schedule_rounded,
+                  ),
+                ],
+              ),
+            ),
+
+            // Photos
+            const SizedBox(height: 14),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Row(
+                children: [
+                  Text(
+                    'Photos ${point.photos.length}/$_maxPhotosPerPoint',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  if (point.photos.isNotEmpty)
+                    Text(
+                      '  ·  tagged ${point.taggedPhotoCount}/${point.photos.length}',
+                      style: TextStyle(
+                        color: colors.onSurfaceVariant,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 84,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                children: [
+                  if (!_surveyEnded && point.photos.length < _maxPhotosPerPoint)
+                    _AddTile(
+                      icon: Icons.add_a_photo_outlined,
+                      label: 'Add',
+                      onTap: () => _addPhoto(point),
+                    ),
+                  for (var i = point.photos.length - 1; i >= 0; i--)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: _PhotoThumb(
+                        path: point.photos[i].path,
+                        tagged:
+                            point.photoTags[point.photos[i].path]?.isTagged ??
+                            false,
+                        // Tap a photo to add or edit its tags.
+                        onTap: () => _editPhotoTags(point, i),
+                        onRemove: _surveyEnded
+                            ? null
+                            : () => _removePhoto(point, i),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+
+            // Questionnaire
+            const SizedBox(height: 14),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+                decoration: BoxDecoration(
+                  color: complete
+                      ? colors.primaryContainer.withValues(alpha: 0.6)
+                      : colors.surfaceContainer,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            complete
+                                ? 'Questions answered'
+                                : 'Surveyor questions',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TweenAnimationBuilder<double>(
+                                  tween: Tween(end: answered / total),
+                                  duration: AppTheme.medium,
+                                  curve: AppTheme.curve,
+                                  builder: (context, v, _) =>
+                                      LinearProgressIndicator(value: v),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                '$answered/$total',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  color: complete
+                                      ? colors.primary
+                                      : colors.onSurface,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    complete
+                        ? TextButton(
+                            onPressed: _surveyEnded
+                                ? null
+                                : () => _showSurveyorQuestionnaire(point),
+                            child: const Text('Edit'),
+                          )
+                        : FilledButton(
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, 40),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
+                            ),
+                            onPressed: _surveyEnded
+                                ? null
+                                : () => _showSurveyorQuestionnaire(point),
+                            child: const Text('Answer'),
+                          ),
+                  ],
+                ),
+              ),
+            ),
+
+            _landmarkSection(point, colors),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------ interviews
+
+  Widget _interviewsStep(ColorScheme colors) {
+    return ListView(
+      physics: const BouncingScrollPhysics(),
+      padding: responsivePadding(context, bottom: 110),
+      children: [
+        Text(
+          'Interview as many citizens as you like (at least one). Each records '
+          'occupation, gender, age, location and ${_citizenQuestions.length} '
+          'answers. No names are asked.',
+          style: TextStyle(color: colors.onSurfaceVariant, height: 1.4),
+        ),
+        const SizedBox(height: 14),
+        if (_interviews.isEmpty)
+          _EmptyStep(
+            icon: Icons.record_voice_over_outlined,
+            title: 'No interviews yet',
+            text: 'Tap Add interview to interview a citizen.',
+          ),
+        // Newest interview first, like the survey points.
+        for (var i = _interviews.length - 1; i >= 0; i--)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: FadeSlideIn(
+              key: ObjectKey(_interviews[i]),
+              child: _interviewCard(i, colors),
+            ),
+          ),
+        const SizedBox(height: 4),
+        Text(
+          'Note: the questions are starter examples. Confirm the exact '
+          'questions and answer options with your supervisor.',
+          style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+        ),
+      ],
+    );
+  }
+
+  Widget _interviewCard(int i, ColorScheme colors) {
+    final interview = _interviews[i];
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: _surveyEnded ? null : () => _showCitizenInterview(index: i),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
+          child: Row(
+            children: [
+              IconBadge(
+                Icons.person_rounded,
+                background: colors.secondaryContainer,
+                color: colors.onSecondaryContainer,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Interview ${i + 1}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15.5,
+                      ),
+                    ),
+                    Text(
+                      '${interview.occupation} · ${interview.gender} · '
+                      'Age ${interview.age}',
+                      style: TextStyle(color: colors.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        StatusPill(
+                          'Area: ${_areaText(interview.area)}',
+                          color: interview.area == unknownArea
+                              ? colors.error
+                              : colors.onSurfaceVariant,
+                          icon: Icons.location_on_outlined,
+                        ),
+                        StatusPill(
+                          '${interview.answers.length}/'
+                          '${_citizenQuestions.length} answered',
+                          color: AppTheme.clean,
+                          icon: Icons.check_rounded,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              if (!_surveyEnded) ...[
+                _areaRefreshButton(interview, interview.area, () {
+                  _refreshArea(
+                    interview,
+                    latitude: interview.latitude,
+                    longitude: interview.longitude,
+                    apply: (area) {
+                      final at = _interviews.indexOf(interview);
+                      if (at != -1) {
+                        _interviews[at] = interview.withArea(area);
+                      }
+                    },
+                  );
+                }),
+                IconButton(
+                  tooltip: 'Remove interview',
+                  onPressed: () => _removeInterview(i),
+                  icon: const Icon(Icons.delete_outline_rounded),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------- review
+
+  Widget _reviewStep(ColorScheme colors) {
+    final incomplete = _points
+        .where((p) => p.answers.length != _surveyorQuestions.length)
+        .toList();
+    final unknownAreas =
+        _points.where((p) => p.area == unknownArea).length +
+        _interviews.where((i) => i.area == unknownArea).length;
+
+    Widget counter(int value, String label, IconData icon) => Expanded(
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
+          child: Column(
+            children: [
+              Icon(icon, color: colors.primary, size: 22),
+              const SizedBox(height: 4),
+              Text(
+                '$value',
+                style: const TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: colors.onSurfaceVariant,
+                  fontSize: 12.5,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    Widget check(
+      bool ok,
+      String text, {
+      bool optional = false,
+      VoidCallback? fix,
+    }) {
+      final color = ok
+          ? AppTheme.clean
+          : optional
+          ? AppTheme.mild
+          : colors.error;
+      return ListTile(
+        shape: const RoundedRectangleBorder(),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+        leading: Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.15),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(
+            ok
+                ? Icons.check_rounded
+                : optional
+                ? Icons.priority_high_rounded
+                : Icons.close_rounded,
+            size: 18,
+            color: color,
+          ),
+        ),
+        title: Text(text, style: const TextStyle(fontSize: 14)),
+        trailing: fix == null || ok || _surveyEnded
+            ? null
+            : Icon(Icons.chevron_right_rounded, color: colors.onSurfaceVariant),
+        onTap: ok || _surveyEnded ? null : fix,
+      );
+    }
+
+    return ListView(
+      physics: const BouncingScrollPhysics(),
+      padding: responsivePadding(context),
+      children: [
+        if (_surveyEnded)
+          FadeSlideIn(
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 16),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: _queued
+                    ? colors.tertiaryContainer
+                    : colors.primaryContainer,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    _queued
+                        ? Icons.schedule_send_rounded
+                        : Icons.check_circle_rounded,
+                    size: 32,
+                    color: _queued
+                        ? colors.onTertiaryContainer
+                        : colors.primary,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      _queued
+                          ? 'Saved to the Upload queue. Upload it from '
+                                'there when you are ready.'
+                          : 'Survey submitted. Thank you!',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        Row(
+          children: [
+            counter(_points.length, 'Points', Icons.location_on_outlined),
+            const SizedBox(width: 10),
+            counter(_photoTotal, 'Photos', Icons.photo_outlined),
+            const SizedBox(width: 10),
+            counter(
+              _interviews.length,
+              'Interviews',
+              Icons.record_voice_over_outlined,
             ),
           ],
         ),
+        const SizedBox(height: 18),
+        const SectionLabel('Checklist'),
+        Card(
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              check(
+                _points.isNotEmpty,
+                'At least one survey point',
+                fix: () => _goToStep(0),
+              ),
+              const Divider(indent: 58),
+              check(
+                _points.isNotEmpty && incomplete.isEmpty,
+                incomplete.isEmpty
+                    ? 'All point questions answered'
+                    : 'Answer the questions of Point ${incomplete.first.number}',
+                fix: incomplete.isEmpty
+                    ? null
+                    : () => _showSurveyorQuestionnaire(incomplete.first),
+              ),
+              const Divider(indent: 58),
+              check(
+                _interviews.isNotEmpty,
+                'At least one citizen interview',
+                fix: () => _goToStep(1),
+              ),
+              const Divider(indent: 58),
+              check(
+                _untaggedTotal == 0,
+                _untaggedTotal == 0
+                    ? 'All photos tagged'
+                    : '${plural(_untaggedTotal, 'photo')} not tagged (optional)',
+                optional: true,
+                fix: () => _goToStep(0),
+              ),
+              if (unknownAreas > 0) ...[
+                const Divider(indent: 58),
+                check(
+                  false,
+                  '$unknownAreas area name${unknownAreas == 1 ? '' : 's'} '
+                  'not found yet (optional)',
+                  optional: true,
+                  fix: () => _goToStep(0),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          'Photos upload first, then the survey. No internet? It is saved to '
+          'the Upload queue, to upload from there later.',
+          style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12.5),
+        ),
+      ],
+    );
+  }
+}
+
+/// Points / Interviews / Review selector under the app bar.
+class _StepBar extends StatelessWidget {
+  const _StepBar({
+    required this.step,
+    required this.labels,
+    required this.done,
+    required this.onTap,
+  });
+
+  final int step;
+  final List<String> labels;
+  final List<bool> done;
+  final ValueChanged<int> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < labels.length; i++)
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onTap(i),
+                child: AnimatedContainer(
+                  duration: AppTheme.medium,
+                  curve: AppTheme.curve,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: i == step ? colors.surface : Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                    boxShadow: i == step
+                        ? const [
+                            BoxShadow(
+                              color: Color(0x14000000),
+                              blurRadius: 8,
+                              offset: Offset(0, 2),
+                            ),
+                          ]
+                        : null,
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      AnimatedContainer(
+                        duration: AppTheme.medium,
+                        width: 20,
+                        height: 20,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: done[i] || i == step
+                              ? colors.primary
+                              : colors.outline.withValues(alpha: 0.5),
+                        ),
+                        child: done[i]
+                            ? Icon(
+                                Icons.check_rounded,
+                                size: 14,
+                                color: colors.onPrimary,
+                              )
+                            : Text(
+                                '${i + 1}',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: colors.onPrimary,
+                                ),
+                              ),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          labels[i],
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: i == step
+                                ? FontWeight.w800
+                                : FontWeight.w600,
+                            color: i == step
+                                ? colors.onSurface
+                                : colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SurveyIdCard extends StatelessWidget {
+  const _SurveyIdCard({required this.id, required this.started});
+
+  final String id;
+  final String started;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colors.primaryContainer,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        children: [
+          IconBadge(
+            Icons.assignment_outlined,
+            background: colors.surface.withValues(alpha: 0.6),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Survey ID',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: colors.onPrimaryContainer.withValues(alpha: 0.8),
+                  ),
+                ),
+                SelectableText(
+                  id,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: colors.onPrimaryContainer,
+                  ),
+                ),
+                Text(
+                  'Started $started',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: colors.onPrimaryContainer.withValues(alpha: 0.8),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptyStep extends StatelessWidget {
+  const _EmptyStep({
+    required this.icon,
+    required this.title,
+    required this.text,
+  });
+
+  final IconData icon;
+  final String title;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return FadeSlideIn(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 24),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: colors.outlineVariant, width: 1.4),
+        ),
+        child: Column(
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                color: colors.primaryContainer,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 30, color: colors.primary),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              title,
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              text,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: colors.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Dashed-looking "add" tile at the start of a photo strip.
+class _AddTile extends StatelessWidget {
+  const _AddTile({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Pressable(
+      onTap: onTap,
+      borderRadius: 16,
+      child: Ink(
+        width: 84,
+        height: 84,
+        decoration: BoxDecoration(
+          color: colors.primaryContainer.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: colors.primary.withValues(alpha: 0.45),
+            width: 1.4,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, color: colors.primary),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              style: TextStyle(
+                color: colors.primary,
+                fontWeight: FontWeight.w700,
+                fontSize: 12.5,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Photo thumbnail with its tag badge and a remove button.
+class _PhotoThumb extends StatelessWidget {
+  const _PhotoThumb({
+    required this.path,
+    required this.tagged,
+    required this.onTap,
+    required this.onRemove,
+  });
+
+  static const double size = 84;
+
+  final String path;
+  final bool tagged;
+  final VoidCallback onTap;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: Pressable(
+              onTap: onTap,
+              borderRadius: 16,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: Image.file(
+                  File(path),
+                  fit: BoxFit.cover,
+                  // Decode small: full-resolution photos would use lots of
+                  // memory.
+                  cacheWidth: (size * 3).round(),
+                  errorBuilder: (_, _, _) => Container(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .surfaceContainerHighest,
+                    child: const Icon(Icons.broken_image_outlined),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 5,
+            bottom: 5,
+            child: IgnorePointer(child: _TagBadge(tagged: tagged)),
+          ),
+          if (onRemove != null)
+            Positioned(
+              top: 4,
+              right: 4,
+              child: Material(
+                color: Colors.black54,
+                shape: const CircleBorder(),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: onRemove,
+                  child: const Padding(
+                    padding: EdgeInsets.all(4),
+                    child: Icon(Icons.close, size: 15, color: Colors.white),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -2309,8 +2937,6 @@ class _QuestionnaireScreenState extends State<_QuestionnaireScreen> {
         labelText: 'Current location',
 
         prefixIcon: Icon(Icons.location_on_outlined),
-
-        border: OutlineInputBorder(),
       ),
 
       child: Row(
@@ -2336,219 +2962,231 @@ class _QuestionnaireScreenState extends State<_QuestionnaireScreen> {
     );
   }
 
+  /// Splits "English text (বাংলা লেখা)" into its English and Bengali parts.
+  static (String, String?) _splitQuestion(String question) {
+    final match = RegExp(r'\s*\(([ঀ-৿][^]*)\)\s*$').firstMatch(question);
+    if (match == null) return (question, null);
+    return (question.substring(0, match.start).trim(), match.group(1));
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final total = widget.questions.length;
+    final answered = _answers.length;
+
+    Widget card({required Widget child}) => Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Card(
+        child: Padding(padding: const EdgeInsets.all(16), child: child),
+      ),
+    );
+
+    final children = <Widget>[
+      Text(widget.subtitle, style: TextStyle(color: colors.onSurfaceVariant)),
+      const SizedBox(height: 14),
+
+      // Citizen details at the top of the interview.
+      if (widget.showDemographics)
+        card(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SectionLabel('About the citizen'),
+              TextField(
+                controller: _occupationController,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  labelText: 'Occupation',
+                  hintText: 'e.g. Shopkeeper',
+                  prefixIcon: Icon(Icons.work_outline_rounded),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Gender',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final g in const [
+                    'Male',
+                    'Female',
+                    'Other',
+                    'Prefer not to say',
+                  ])
+                    ChoiceChip(
+                      label: Text(g),
+                      selected: _gender == g,
+                      onSelected: (_) => setState(() => _gender = g),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _ageController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Age',
+                  hintText: 'Enter age',
+                  prefixIcon: Icon(Icons.cake_outlined),
+                ),
+              ),
+              const SizedBox(height: 14),
+              _locationField(colors),
+            ],
+          ),
+        ),
+
+      if (widget.showDemographics) const SectionLabel('Interview questions'),
+
+      for (var index = 0; index < total; index++)
+        Builder(
+          builder: (context) {
+            final question = widget.questions[index];
+            final options = List<String>.from(question['options'] as List);
+            final (english, bengali) = _splitQuestion(
+              question['question'] as String,
+            );
+            final done = _answers[index] != null;
+
+            return card(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      AnimatedContainer(
+                        duration: AppTheme.medium,
+                        width: 26,
+                        height: 26,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: done
+                              ? colors.primary
+                              : colors.surfaceContainerHighest,
+                        ),
+                        child: done
+                            ? Icon(
+                                Icons.check_rounded,
+                                size: 16,
+                                color: colors.onPrimary,
+                              )
+                            : Text(
+                                '${index + 1}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          english,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (bengali != null)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 36, top: 4),
+                      child: Text(
+                        bengali,
+                        style: TextStyle(
+                          color: colors.onSurfaceVariant,
+                          height: 1.45,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final option in options)
+                        ChoiceChip(
+                          label: Text(option),
+                          selected: _answers[index] == option,
+                          onSelected: (_) =>
+                              setState(() => _answers[index] = option),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+    ];
 
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
-
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-
+      appBar: AppBar(
+        title: Text(widget.title),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(30),
+          child: ResponsiveCenter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Row(
                 children: [
-                  Text(
-                    widget.subtitle,
-
-                    style: TextStyle(color: colors.onSurfaceVariant),
+                  Expanded(
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween(end: total == 0 ? 0 : answered / total),
+                      duration: AppTheme.medium,
+                      curve: AppTheme.curve,
+                      builder: (context, v, _) =>
+                          LinearProgressIndicator(value: v),
+                    ),
                   ),
-
-                  const SizedBox(height: 12),
-
-                  // Citizen details at the top of the interview.
-                  if (widget.showDemographics) ...[
-                    Text(
-                      'Citizen Details',
-
-                      style: Theme.of(context).textTheme.titleLarge
-                          ?.copyWith(fontWeight: FontWeight.bold),
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    TextField(
-                      controller: _occupationController,
-
-                      textCapitalization: TextCapitalization.words,
-
-                      decoration: const InputDecoration(
-                        labelText: 'Occupation',
-
-                        hintText: 'Enter occupation',
-
-                        prefixIcon: Icon(Icons.work_outline),
-
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    DropdownButtonFormField<String>(
-                      initialValue: _gender,
-
-                      decoration: const InputDecoration(
-                        labelText: 'Gender',
-
-                        hintText: 'Select gender',
-
-                        prefixIcon: Icon(Icons.person_outline),
-
-                        border: OutlineInputBorder(),
-                      ),
-
-                      items: const [
-                        DropdownMenuItem(value: 'Male', child: Text('Male')),
-
-                        DropdownMenuItem(
-                          value: 'Female',
-
-                          child: Text('Female'),
-                        ),
-
-                        DropdownMenuItem(value: 'Other', child: Text('Other')),
-
-                        DropdownMenuItem(
-                          value: 'Prefer not to say',
-
-                          child: Text('Prefer not to say'),
-                        ),
-                      ],
-
-                      onChanged: (value) {
-                        setState(() => _gender = value);
-                      },
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    TextField(
-                      controller: _ageController,
-
-                      keyboardType: TextInputType.number,
-
-                      decoration: const InputDecoration(
-                        labelText: 'Age',
-
-                        hintText: 'Enter age',
-
-                        prefixIcon: Icon(Icons.cake_outlined),
-
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    _locationField(colors),
-
-                    const SizedBox(height: 24),
-
-                    const Divider(),
-
-                    const SizedBox(height: 12),
-                  ],
-
+                  const SizedBox(width: 10),
                   Text(
-                    '${_answers.length}/${widget.questions.length} answered',
-
-                    style: const TextStyle(fontWeight: FontWeight.bold),
+                    '$answered/$total',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
-
-                  const SizedBox(height: 12),
-
-                  ...List.generate(widget.questions.length, (index) {
-                    final question = widget.questions[index];
-
-                    final options = List<String>.from(
-                      question['options'] as List,
-                    );
-
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 14),
-
-                      elevation: 0,
-
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-
-                        side: BorderSide(color: colors.outlineVariant),
-                      ),
-
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-
-                          children: [
-                            Text(
-                              'Q${index + 1}. ${question['question']}',
-
-                              style: const TextStyle(
-                                fontSize: 16,
-
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-
-                            const SizedBox(height: 8),
-
-                            RadioGroup<String>(
-                              groupValue: _answers[index],
-
-                              onChanged: (value) {
-                                if (value == null) return;
-
-                                setState(() {
-                                  _answers[index] = value;
-                                });
-                              },
-
-                              child: Column(
-                                children: options.map((option) {
-                                  return RadioListTile<String>(
-                                    contentPadding: EdgeInsets.zero,
-
-                                    dense: true,
-
-                                    title: Text(option),
-
-                                    value: option,
-                                  );
-                                }).toList(),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }),
                 ],
               ),
             ),
-
-            Padding(
-              padding: const EdgeInsets.all(16),
-
-              child: SizedBox(
-                width: double.infinity,
-
-                height: 50,
-
-                child: FilledButton(
-                  onPressed: _saveAnswers,
-
-                  child: const Text('Save Answers'),
+          ),
+        ),
+      ),
+      body: ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: responsivePadding(context),
+        children: [
+          for (final (i, c) in children.indexed)
+            FadeSlideIn(index: i, child: c),
+        ],
+      ),
+      bottomNavigationBar: BottomActionBar(
+        children: [
+          ResponsiveCenter(
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: _saveAnswers,
+                icon: const Icon(Icons.check_rounded),
+                label: Text(
+                  widget.showDemographics ? 'Save interview' : 'Save answers',
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
